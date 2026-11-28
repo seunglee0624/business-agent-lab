@@ -17,5 +17,4 @@ Course weeks:
 Projects:
 
 - [PDF viewer](pdfviewer.md): PySide6 + PyMuPDF viewer; its rules, plan and README, how to run and build, where the docs lag the code.
-- [Home Diary](home-diary.md): Next.js + Supabase social diary; design and log README, code and migrations, test policy, current milestone.
 - [Club Building football management game](club-building.md): browser game in plain JS; README vs DIARY, core/UI layers, tests and balance tools.

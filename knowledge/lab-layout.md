@@ -14,7 +14,6 @@ description: How the business-agent-lab folders fit together and the rules every
 | `week-06/` | Campaign review method, prompts, synthetic data, reports | [week-06/README.md](../week-06/README.md) |
 | `week-07/` | RAG program and the knowledge-bundle exercise | [week-07/README.md](../week-07/README.md) |
 | `pdfviewer/` | PDF viewer app with its own `.venv` and rules | [pdfviewer.md](pdfviewer.md) |
-| `home-diary/` | Next.js + Supabase web service | [home-diary.md](home-diary.md) |
 | `Club building/` | Browser football management game | [club-building.md](club-building.md) |
 | `knowledge/` | These pages | [index.md](index.md) |
 | `.claude/skills/` | Project skills; `campaign-review` is saved here in week 06 | [week-06/README.md](../week-06/README.md), [SKILL.md](../.claude/skills/campaign-review/SKILL.md) |
@@ -30,7 +29,7 @@ description: How the business-agent-lab folders fit together and the rules every
 - **Activate the environment in each new terminal:** `source .venv/bin/activate` ([week-05/README.md](../week-05/README.md)).
 - **Data files are read-only.** The week 06 method says to report data problems and never edit the data file ([week-06/analysis-method.md](../week-06/analysis-method.md)).
 - **Check results yourself.** Both weeks ask the student to check output against a hand calculation: amount × rate in week 05, cost per purchase in week 06 ([week-05/README.md](../week-05/README.md), [week-06/README.md](../week-06/README.md)).
-- **Projects keep their own environments.** `pdfviewer/` uses `pdfviewer/.venv`; `home-diary/` and `Club building/` use Node from nvm. `Club building/` has its own `.env` for its press AI.
+- **Projects keep their own environments.** `pdfviewer/` uses `pdfviewer/.venv`; `Club building/` uses Node from nvm. `Club building/` has its own `.env` for its press AI.
 
 Setup steps are in [week-05/README.md](../week-05/README.md) (Setup section); this page does not repeat them.
 
