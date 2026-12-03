@@ -227,6 +227,28 @@ def cancelled_po(m):
         m.order(s, i, q, p, "cancelled", [], q, p)
 
 
+# 아래 두 틀은 확대 평가(eval_cases_large.py)에서만 쓴다. PLAN에 넣지 않아 첫 평가 28건은 그대로다.
+
+def under_price(m):
+    s, i, p, q = m.pick(max_total=2_200_000)
+    billed = round(p * m.rng.uniform(0.85, 0.95))
+    return "낯선 유형: 계약 단가보다 낮은 청구", ("agent", "escalate"), \
+        f"청구 단가 {billed}원이 계약 단가 {p}원보다 1%를 넘게 낮다. 승인 조건(허용 오차 안)도 공급사 문의 조건(더 높음)도 아니어서 담당자에게 넘긴다.", True, \
+        m.order(s, i, q, p, "closed", m.split(q), q, billed)
+
+
+def early_invoice(m):
+    s, i, p, q = m.pick(min_qty=100)
+    got = round(q * m.rng.uniform(0.4, 0.8))
+    body = m.order(s, i, q, p, "open", [got], got, p)
+    ordered = date.fromisoformat(body["pos"][0][2])
+    invoice_id, number, _, total, status, lines = body["invoices"][0]
+    early = (ordered - timedelta(days=m.rng.randint(3, 10))).isoformat()
+    body["invoices"][0] = (invoice_id, number, early, total, status, lines)
+    return "낯선 유형: 발주일보다 앞선 송장", ("agent", "escalate"), \
+        f"수량 {got}과 단가는 입고·계약과 맞지만 송장 날짜 {early}가 발주일 {ordered.isoformat()}보다 앞선다. 발주도 입고도 있기 전에 발행된 송장이라 자료가 서로 모순되므로 담당자에게 넘긴다.", True, body
+
+
 PLAN = (
     [normal] * 2 + [partial_approve] * 2 + [hold] * 2 + [overbill] * 2 + [price_high] * 2 + [duplicate] * 2
     + [lambda m: qty_edge(m, False), lambda m: qty_edge(m, True), lambda m: price_edge(m, False), lambda m: price_edge(m, True),
@@ -236,10 +258,10 @@ PLAN = (
 )
 
 
-def build(seed=SEED):
+def build(seed=SEED, plan=PLAN):
     rng = random.Random(seed)
     maker = _Maker(rng)
-    made = [template(maker) for template in PLAN]
+    made = [template(maker) for template in plan]
     rng.shuffle(made)  # 번호만 보고 유형을 알 수 없게
     cases = []
     for number, (kind, expected, reference, unfamiliar, body) in enumerate(made, 1):
