@@ -46,8 +46,9 @@
 - [x] 생성된 정답 표본 확인 (2026-12-03, 사용자가 CC에 위임: 5건을 실무 관행과 대조해 모두 유지, `decision-log.md` 5-7). 원래 계획: `.venv/bin/python eval_cases.py`로 목록을 보고 5건 정도 확인. 특히 낯선 유형 3가지의 정답.
 - [x] 평가 실행 (2026-12-03, 사용자 요청으로 CC가 실행): 기준선 57.1%, 규칙+에이전트 98.8% ± 2.1, 낯선 유형 넘긴 비율 94.4%. 틀린 것은 E16 3회차 1건(넘기기 대신 공급사 문의). 결과 `eval_results/eval_cases-20261203-224618.json`. 지시문은 고치지 않았다. 원래 계획: `.venv/bin/python evaluate.py eval_cases`. 지시문 지문 `d97713e7c896`으로 고정한 상태에서 실행한다. `dev_cases.py`와 같은 형식. Claude Code는 이 파일과 그 결과 JSON을 열지 않는다.
 - [x] 확대 평가 (2026-12-03, 사용자 제안): `eval_cases_large.py` 96건(유형별 6건, 낯선 유형 5종류) × 3회. 기준선 56.2%, 규칙+에이전트 99.3% ± 0.6, 낯선 유형 넘긴 비율 97.8%. 틀린 것은 "계약 단가보다 낮은 청구" 2번. 첫 평가와 따로 보고한다(`decision-log.md` 5-9, 5-10).
-- [ ] LLM 채점자 모델 선택과 채점 지시문 (나 + CC)
-- [ ] 판단 근거 일부를 직접 채점 (나)
+- [x] LLM 채점자 모델 선택과 채점 지시문 (CC, 2026-12-04): `judge.py`, 채점자 `openai/gpt-6-luna`. 설계는 `decision-log.md` 5-11.
+- [ ] 채점 실행: OpenRouter 크레딧을 충전한 뒤 `.venv/bin/python judge.py eval_results/eval_cases-20261203-224618.json`. 크레딧이 0이라 첫 실행은 멈췄다.
+- [ ] 판단 근거 일부를 직접 채점 (나): 채점 실행 뒤 `judge.py 파일 --sheet`로 채점지를 만들고, `human_grades.csv`에 y/n을 적은 다음 `--compare`.
 
 ### 6. 평가 실행
 - [ ] 직접 채점한 결과와 LLM 채점자의 일치율 확인
@@ -74,7 +75,7 @@
 ## 지금 상태 (2026-12-03)
 
 제안서를 제출했다. 첫 평가(28건)와 확대 평가(96건)를 지시문을 고치지 않고 마쳤고, 수용 기준 다섯 가지를 모두 충족했다.
-다음은 LLM 채점자다: 모델을 고르고 채점 지시문을 만든 뒤, 판단 근거 일부를 직접 채점해 채점자와 비교한다.
+LLM 채점자(`judge.py`)를 만들었다. OpenRouter 크레딧이 없어 채점 실행이 멈춰 있다. 충전한 뒤 채점하고, 12건을 직접 채점해 채점자와 비교한다.
 
 ## 실행 방법 (이 폴더에서)
 
@@ -85,4 +86,5 @@
 - `.venv/bin/python evaluate.py eval_cases --check`: 평가용 사례의 형식과 규칙 단계만 확인한다. 무료.
 - `.venv/bin/python evaluate.py eval_cases`: 평가용 사례 28건. 과금된다.
 - `.venv/bin/python evaluate.py eval_cases_large`: 확대 평가 96건. 30분쯤 걸리고 과금된다.
-- `.venv/bin/python test_tools.py`, `test_agent.py`, `test_rules.py`: 모델을 부르지 않는 점검.
+- `.venv/bin/python judge.py eval_results/파일.json`: 판단 근거를 LLM 채점자로 채점한다. `--dry`는 무료, `--sheet`는 직접 채점지, `--compare`는 비교.
+- `.venv/bin/python test_tools.py`, `test_agent.py`, `test_rules.py`, `test_judge.py`: 모델을 부르지 않는 점검.
