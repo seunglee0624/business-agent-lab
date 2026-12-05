@@ -68,8 +68,9 @@ CREATE TABLE invoice_lines (
 CREATE TABLE decisions (
     id         INTEGER PRIMARY KEY,
     invoice_id TEXT NOT NULL REFERENCES invoices(id),
-    decided_by TEXT NOT NULL CHECK (decided_by IN ('rule', 'agent')),
-    decision   TEXT NOT NULL CHECK (decision IN ('approve', 'hold', 'ask_supplier', 'escalate')),
+    decided_by TEXT NOT NULL CHECK (decided_by IN ('rule', 'agent', 'human')),
+    -- reject(반려)는 담당자만 고를 수 있다. 에이전트의 결정값은 agent.DECISIONS 네 가지뿐이다.
+    decision   TEXT NOT NULL CHECK (decision IN ('approve', 'hold', 'ask_supplier', 'escalate', 'reject')),
     reason     TEXT NOT NULL,
     supplier_message TEXT,              -- 공급사 문의 초안(ask_supplier일 때)
     tool_calls TEXT,                    -- 에이전트가 조회한 기록(JSON)

@@ -59,11 +59,11 @@
 
 ### 7. 선택 항목 (일정이 밀리면 이 순서대로 생략)
 - [ ] 검토 에이전트 추가, 같은 시나리오로 단일 구조와 비교
-- [ ] 메모리(공급사별 처리 이력)
+- [ ] 메모리(공급사별 처리 이력): 화면의 공급사별 예외 현황으로 대신함. 에이전트에는 넣지 않았다.
 - [ ] 화면 다듬기
 
 ### 8. 마무리
-- [ ] 현황 화면 하나. 평가가 끝나기 전에는 손대지 않는다.
+- [x] 현황 화면 (2026-12-05): `app.py`. 담당자 처리함, 보류 건 재처리, 공급사별 예외 현황 포함. 규칙에 날짜 검사 추가. `decision-log.md` 5-14.
 - [ ] README(Known limitations, "수업 내용 적용" 표)
 - [ ] 시연 영상 (나)
 
@@ -76,11 +76,12 @@
 ## 지금 상태 (2026-12-03)
 
 제안서를 제출했다. 첫 평가(28건)와 확대 평가(96건)를 지시문을 고치지 않고 마쳤고, 수용 기준 다섯 가지를 모두 충족했다.
-평가와 LLM 채점, 채점자 점검(심은 오류, 두 번째 채점과 비교)까지 마쳤다. 남은 것: Jev 비교(선택), 검토 에이전트(선택), 현황 화면, README, 영상, 공개 저장소.
+평가, LLM 채점, 현황 화면까지 끝났다. 남은 것: 공개 저장소, README, 영상. 선택: Jev 비교, 검토 에이전트.
 
 ## 실행 방법 (이 폴더에서)
 
 - `.venv/bin/python seed.py`: `p2p.db`를 개발용 데이터로 새로 만든다. 이전 결정 기록은 지워진다.
+- `.venv/bin/python app.py`: 현황 화면. 브라우저에서 http://127.0.0.1:8000 을 연다. 처음에는 `seed.py`를 먼저 실행한다.
 - `.venv/bin/python run.py 송장번호`: 송장 한 건 처리.
 - `.venv/bin/python run.py --dev`: 개발용 사례 10건을 처리하고 정답과 비교한다. 모델을 부르므로 과금된다.
 - `.venv/bin/python evaluate.py dev_cases`: 개발용 사례를 3회 돌려 기준선과 비교한다. 과금된다.
@@ -88,4 +89,4 @@
 - `.venv/bin/python evaluate.py eval_cases`: 평가용 사례 28건. 과금된다.
 - `.venv/bin/python evaluate.py eval_cases_large`: 확대 평가 96건. 30분쯤 걸리고 과금된다.
 - `.venv/bin/python judge.py eval_results/파일.json`: 판단 근거를 LLM 채점자로 채점한다. `--dry`는 무료, `--sheet`는 직접 채점지, `--compare`는 비교.
-- `.venv/bin/python test_tools.py`, `test_agent.py`, `test_rules.py`, `test_judge.py`: 모델을 부르지 않는 점검.
+- `.venv/bin/python test_tools.py`, `test_agent.py`, `test_rules.py`, `test_judge.py`, `test_app.py`: 모델을 부르지 않는 점검.

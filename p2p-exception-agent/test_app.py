@@ -1,0 +1,65 @@
+"""현황 화면 점검. 모델을 부르지 않는다. 실행: .venv/bin/python test_app.py"""
+import tempfile
+from pathlib import Path
+from types import SimpleNamespace as NS
+
+import app
+import dev_cases
+import rules
+import seed
+import tools
+
+settings = rules.load_settings()
+
+
+def fake(decision):
+    submit = NS(type="tool_use", id="1", name="submit_decision", input={"decision": decision, "reason": "가짜 <b>근거</b>", "supplier_message": ""})
+    lookup = NS(type="tool_use", id="0", name="get_receipts", input={"po_id": "PO-1005"})
+    replies = iter([NS(stop_reason="tool_use", content=[lookup]), NS(stop_reason="tool_use", content=[submit])] * 20)
+    return NS(messages=NS(create=lambda **request: next(replies)))
+
+
+def raises(function, *args):
+    try:
+        function(*args)
+    except ValueError:
+        return True
+    return False
+
+
+original = tools.DB_PATH
+with tempfile.TemporaryDirectory() as folder:
+    tools.DB_PATH = Path(folder) / "test.db"
+    seed.build(tools.DB_PATH)
+    case = {c["case"]: c for c in dev_cases.CASES}
+    held, normal = case["D05"]["invoices"][0][0], case["D01"]["invoices"][0][0]
+
+    assert "미처리 송장 모두 처리" in app.page_index()
+    app.process(normal, settings)                       # 정상 건: 규칙이 승인, 모델을 부르지 않는다
+    assert app.state_of(normal) == "approve" and raises(app.process, normal, settings)
+
+    app.run.process(held, settings, fake("hold"))       # 보류로 만든다
+    assert app.state_of(held) == "hold"
+    assert raises(app.review, held, "approve", "사유")    # 담당자 대기가 아니면 검토할 수 없다
+
+    # 남은 수량이 입고되면 보류 송장을 다시 검사하고, 서류가 맞으므로 규칙이 승인한다
+    line = tools.get_invoice(held)["lines"][0]
+    short = line["qty"] - sum(r["qty"] for r in tools.get_receipts(line["po_id"]))
+    assert short > 0 and raises(app.add_receipt, line["po_line_id"], "2026-13-01", short, settings)
+    assert raises(app.add_receipt, line["po_line_id"], "2026-12-01", 0, settings)
+    assert app.add_receipt(line["po_line_id"], "2026-12-01", short, settings) == [held]
+    assert app.state_of(held) == "approve"
+
+    # 담당자 처리함: 넘어온 건을 사유와 함께 반려한다
+    limit = case["D10"]["invoices"][0][0]
+    app.run.process(limit, settings, fake("escalate"))
+    assert raises(app.review, limit, "approve", " ") and raises(app.review, limit, "hold", "사유")
+    app.review(limit, "reject", "한도 초과, 분할 청구 요청")
+    assert app.state_of(limit) == "reject" and raises(app.review, limit, "approve", "다시")
+
+    page = app.page_invoice(held)
+    assert "가짜 &lt;b&gt;근거&lt;/b&gt;" in page and "<b>근거</b>" not in page  # 모델이 쓴 글은 그대로 넣지 않는다
+    assert "조회한 자료 1건" in page and "공급사별 예외 현황" in app.page_index() and "담당자" in app.page_invoice(limit)
+    assert raises(app.page_invoice, "INV-없음")
+tools.DB_PATH = original
+print("ok")

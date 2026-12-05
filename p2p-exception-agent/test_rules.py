@@ -27,6 +27,15 @@ with tempfile.TemporaryDirectory() as folder:
     # 일치하지만 자동 승인 한도를 넘으면 규칙이 담당자에게 넘긴다
     assert rules.check("INV-1001", {**settings, "auto_approve_limit_won": 100000})["result"] == "escalate"
 
+    # 서류가 모두 맞아도 송장 날짜가 발주일보다 앞서면 자동 승인하지 않고 에이전트로 넘긴다
+    import sqlite3
+    with sqlite3.connect(tools.DB_PATH) as db:
+        db.execute("UPDATE invoices SET invoice_date = '2020-01-01' WHERE id = 'INV-1001'")
+    verdict = rules.check("INV-1001", settings)
+    assert verdict["result"] == "agent" and verdict["kinds"] == {"date"}, verdict
+    with sqlite3.connect(tools.DB_PATH) as db:
+        db.execute("UPDATE invoices SET invoice_date = (SELECT order_date FROM purchase_orders ORDER BY order_date DESC LIMIT 1) WHERE id = 'INV-1001'")
+
     # 에이전트가 한도를 넘는 송장을 승인하면 프로그램이 담당자에게 넘긴다 (가짜 모델)
     submit = NS(type="tool_use", id="1", name="submit_decision",
                 input={"decision": "approve", "reason": "입고된 만큼 청구", "supplier_message": ""})

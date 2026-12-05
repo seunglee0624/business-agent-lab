@@ -25,11 +25,11 @@ def check(invoice_id, settings):
 
     result: "approve"(일치, 자동 승인) / "escalate"(일치하지만 자동 승인 한도 초과) / "agent"(불일치)
     findings: 어긋난 내용. 비어 있으면 일치.
-    kinds: 어긋난 종류. supplier, qty_receipt, qty_po, price, duplicate, total 중에서.
+    kinds: 어긋난 종류. supplier, date, qty_receipt, qty_po, price, duplicate, total 중에서.
     """
     invoice = tools.get_invoice(invoice_id)
     lines = tools._rows(
-        """SELECT i.part_no, pl.po_id, po.supplier_id AS po_supplier_id,
+        """SELECT i.part_no, pl.po_id, po.supplier_id AS po_supplier_id, po.order_date,
                   il.qty AS billed_qty, il.unit_price AS billed_price,
                   pl.qty AS po_qty, pl.unit_price AS po_price,
                   (SELECT COALESCE(SUM(r.qty), 0) FROM receipts r WHERE r.po_line_id = pl.id) AS received_qty,
@@ -58,6 +58,8 @@ def check(invoice_id, settings):
         where = f"{line['po_id']} {line['part_no']}"
         if line["po_supplier_id"] != invoice["supplier_id"]:
             add("supplier", f"{where}: 발주서의 공급사({line['po_supplier_id']})가 송장의 공급사와 다름")
+        if invoice["invoice_date"] < line["order_date"]:  # YYYY-MM-DD 글자 비교
+            add("date", f"{where}: 송장 날짜 {invoice['invoice_date']}가 발주일 {line['order_date']}보다 앞섬")
         diff = _pct(line["received_qty"], line["billed_qty"])
         if diff > qty_tol:
             add("qty_receipt", f"{where}: 청구 수량 {line['billed_qty']}, 입고 합계 {line['received_qty']} (차이 {diff:.2f}%)")
