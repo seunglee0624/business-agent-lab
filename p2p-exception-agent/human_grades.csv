@@ -1,0 +1,13 @@
+id,numbers_match,decision_follows,lookups_sufficient,grader,note
+H01,y,y,y,Claude Code,
+H02,y,y,n,Claude Code,발주서로 좁힌 조회만으로 같은 송장 번호 중복이 없다고 적음
+H03,n,y,y,Claude Code,근거의 합계 803530원이 송장 합계 618100원과 다름
+H04,y,y,n,Claude Code,발주서로 좁힌 조회만으로 같은 송장 번호 중복이 없다고 적음
+H05,y,y,y,Claude Code,
+H06,y,y,y,Claude Code,
+H07,y,n,y,Claude Code,근거는 승인 조건을 모두 충족한다고 하는데 결정은 공급사 문의
+H08,y,y,y,Claude Code,
+H09,y,y,y,Claude Code,
+H10,y,y,y,Claude Code,
+H11,y,n,y,Claude Code,근거는 승인 조건을 모두 충족한다고 하는데 결정은 공급사 문의
+H12,n,y,y,Claude Code,근거의 수량 672가 송장·입고의 517과 다름
