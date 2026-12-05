@@ -76,3 +76,43 @@ CREATE TABLE decisions (
     tool_calls TEXT,                    -- 에이전트가 조회한 기록(JSON)
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+
+-- 아래는 구매–지급 한 바퀴로 넓히면서 더한 테이블이다(2026-12-05). 위 테이블과 조사 에이전트의 도구는 그대로다.
+
+-- 어느 공급사가 어느 품목을 며칠 만에, 최소 몇 개부터 공급하는가. 단가는 contract_prices에 있다.
+CREATE TABLE supplier_items (
+    supplier_id    TEXT NOT NULL REFERENCES suppliers(id),
+    item_id        TEXT NOT NULL REFERENCES items(id),
+    lead_time_days INTEGER NOT NULL,
+    min_order_qty  INTEGER NOT NULL DEFAULT 1,
+    PRIMARY KEY (supplier_id, item_id)
+);
+
+CREATE TABLE stock (
+    item_id      TEXT PRIMARY KEY REFERENCES items(id),
+    on_hand      INTEGER NOT NULL,      -- 지금 창고에 있는 수량
+    safety_stock INTEGER NOT NULL,      -- 재고 + 발주 잔량이 이보다 적으면 구매 요청을 만든다
+    reorder_qty  INTEGER NOT NULL       -- 한 번에 요청하는 수량
+);
+
+CREATE TABLE purchase_requests (
+    id         INTEGER PRIMARY KEY,
+    item_id    TEXT NOT NULL REFERENCES items(id),
+    qty        INTEGER NOT NULL,
+    need_by    TEXT NOT NULL,           -- 이 날까지 입고돼야 한다
+    status     TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'ordered', 'escalated', 'cancelled')),
+    po_id      TEXT REFERENCES purchase_orders(id),
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+-- 구매 요청마다 누가 어떻게 정했는지. 발주 에이전트의 조회 기록도 여기에 남는다.
+CREATE TABLE sourcing_decisions (
+    id          INTEGER PRIMARY KEY,
+    request_id  INTEGER NOT NULL REFERENCES purchase_requests(id),
+    decided_by  TEXT NOT NULL CHECK (decided_by IN ('agent', 'human')),
+    decision    TEXT NOT NULL CHECK (decision IN ('order', 'escalate', 'cancel')),
+    supplier_id TEXT REFERENCES suppliers(id),
+    reason      TEXT NOT NULL,
+    tool_calls  TEXT,
+    created_at  TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);

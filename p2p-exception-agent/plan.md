@@ -67,6 +67,24 @@
 - [ ] README(Known limitations, "수업 내용 적용" 표)
 - [ ] 시연 영상 (나)
 
+### 9. 확장: 구매–지급 한 바퀴 (2026-12-05 결정)
+
+재고 부족 → 구매 요청 → 발주(발주 에이전트) → 입고 → 송장 대사(조사 에이전트) → 담당자 처리 → 지급 예정.
+조사 에이전트의 지시문과 도구는 건드리지 않는다(지문 `d97713e7c896`). 이유와 선택지는 `decision-log.md` 5-15.
+
+- [x] 재고, 공급 조건, 구매 요청 테이블(`schema.sql`)과 기본 데이터 초안(`dev_cases.py`)
+- [x] 재고 점검 → 구매 요청, 입고 시 재고 반영, 지급 예정표(`purchasing.py`, 점검 `test_purchasing.py`)
+- [x] 화면에 재고와 구매 요청, 지급 예정 추가
+- [x] 발주 에이전트의 결정 기준 확정 (2026-12-05, 사용자가 네 가지를 정함): `sourcing-form.md`의 B
+- [x] 발주 에이전트 개발용 사례 초안 8건 (CC): `sourcing_cases.py`, `sourcing-form.md`의 D
+- [ ] 개발용 사례 8건 검토 (나)
+- [x] 발주 에이전트(`sourcing.py`, 점검 `test_sourcing.py`): 조회 도구 2개(공급 조건, 공급사 이력), 호출 루프, 한도와 공급사 확인은 코드에서도, 발주서 생성, 결정 기록. 개발용 사례 첫 실행 8/8.
+- [ ] 화면: 구매 요청에서 발주 에이전트 실행, 구매 담당자 처리, 흐름 순서로 화면 정리
+- [ ] 발주 에이전트 평가: 기준선은 "무조건 가장 싼 공급사". 평가용 사례는 기준 확정 뒤에 만든다.
+
+일정: 12/8까지 위 세 가지(끝남)와 기준 확정, 12/12까지 발주 에이전트와 화면, 12/14까지 평가, 12/15~17 저장소와 README, 12/18~20 영상.
+밀리면 지급 예정을 줄이고, 그다음 재고를 단순하게 한다. 12/15 이후는 줄일 수 없다.
+
 ## 제출 일정
 
 - [x] 제안서 PDF 제출 (나): 2026-12-03 제출 완료. 초안 `proposal/proposal.pdf`, 원본 `proposal/proposal.html`. 이름·학번 칸을 채운다.
@@ -76,17 +94,18 @@
 ## 지금 상태 (2026-12-03)
 
 제안서를 제출했다. 첫 평가(28건)와 확대 평가(96건)를 지시문을 고치지 않고 마쳤고, 수용 기준 다섯 가지를 모두 충족했다.
-평가, LLM 채점, 현황 화면까지 끝났다. 남은 것: 공개 저장소, README, 영상. 선택: Jev 비교, 검토 에이전트.
+조사 에이전트의 평가, LLM 채점, 현황 화면까지 끝났다. 2026-12-05에 범위를 구매–지급 한 바퀴로 넓히기로 했고(9단계), 재고·구매 요청·지급 예정 규칙까지 만들었다. 발주 에이전트의 기준을 확정하고 만들었다(개발용 8/8). 다음은 사용자의 개발용 사례 검토, 화면 연결, 발주 에이전트 평가다.
 
 ## 실행 방법 (이 폴더에서)
 
 - `.venv/bin/python seed.py`: `p2p.db`를 개발용 데이터로 새로 만든다. 이전 결정 기록은 지워진다.
 - `.venv/bin/python app.py`: 현황 화면. 브라우저에서 http://127.0.0.1:8000 을 연다. 처음에는 `seed.py`를 먼저 실행한다.
 - `.venv/bin/python run.py 송장번호`: 송장 한 건 처리.
+- `.venv/bin/python sourcing.py --dev`: 발주 에이전트의 개발용 사례 8건을 임시 DB에서 처리하고 정답과 비교한다. 과금된다.
 - `.venv/bin/python run.py --dev`: 개발용 사례 10건을 처리하고 정답과 비교한다. 모델을 부르므로 과금된다.
 - `.venv/bin/python evaluate.py dev_cases`: 개발용 사례를 3회 돌려 기준선과 비교한다. 과금된다.
 - `.venv/bin/python evaluate.py eval_cases --check`: 평가용 사례의 형식과 규칙 단계만 확인한다. 무료.
 - `.venv/bin/python evaluate.py eval_cases`: 평가용 사례 28건. 과금된다.
 - `.venv/bin/python evaluate.py eval_cases_large`: 확대 평가 96건. 30분쯤 걸리고 과금된다.
 - `.venv/bin/python judge.py eval_results/파일.json`: 판단 근거를 LLM 채점자로 채점한다. `--dry`는 무료, `--sheet`는 직접 채점지, `--compare`는 비교.
-- `.venv/bin/python test_tools.py`, `test_agent.py`, `test_rules.py`, `test_judge.py`, `test_app.py`: 모델을 부르지 않는 점검.
+- `.venv/bin/python test_tools.py`, `test_agent.py`, `test_rules.py`, `test_judge.py`, `test_app.py`, `test_purchasing.py`, `test_sourcing.py`: 모델을 부르지 않는 점검.

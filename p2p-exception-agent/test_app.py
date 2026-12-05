@@ -61,5 +61,7 @@ with tempfile.TemporaryDirectory() as folder:
     assert "가짜 &lt;b&gt;근거&lt;/b&gt;" in page and "<b>근거</b>" not in page  # 모델이 쓴 글은 그대로 넣지 않는다
     assert "조회한 자료 1건" in page and "공급사별 예외 현황" in app.page_index() and "담당자" in app.page_invoice(limit)
     assert raises(app.page_invoice, "INV-없음")
+    index = app.page_index()                            # 재고, 지급 예정이 첫 화면에 나온다
+    assert "재고 점검" in index and "지급 예정일" in index and ">부족<" in index
 tools.DB_PATH = original
 print("ok")
