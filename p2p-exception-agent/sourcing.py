@@ -38,6 +38,10 @@ def _request(request_id):
 def get_supplier_options(request_id, order_date):
     request = _request(request_id)
     day = date.fromisoformat(order_date)
+    try:
+        date.fromisoformat(request["need_by"])
+    except ValueError:  # 글자 비교로 넘어가면 엉뚱한 공급사가 후보가 된다
+        raise ValueError(f"need_by of request {request_id} is not a date: {request['need_by']!r}") from None
     rows = tools._rows(
         """SELECT si.supplier_id, s.name AS supplier_name, si.lead_time_days, si.min_order_qty,
                   (SELECT c.unit_price FROM contract_prices c
@@ -55,7 +59,8 @@ def get_supplier_options(request_id, order_date):
         row["eligible"] = row["unit_price"] is not None and row["meets_need_by"] and row["meets_min_order_qty"]
     lowest = min((row["unit_price"] for row in rows if row["eligible"]), default=None)
     for row in rows:
-        row["price_over_lowest_eligible_pct"] = round((row["unit_price"] - lowest) / lowest * 100, 2) if row["eligible"] else None
+        # 가장 싼 단가가 0원이면 비율을 계산할 수 없다
+        row["price_over_lowest_eligible_pct"] = round((row["unit_price"] - lowest) / lowest * 100, 2) if row["eligible"] and lowest else None
     return rows
 
 
@@ -147,6 +152,12 @@ SYSTEM_PROMPT = """당신은 중소 제조업체 구매팀의 발주 담당입�
 
 조사를 마치면 submit_order_decision 도구로 결정 하나를 제출합니다. 글로만 답하고 끝내면 안 됩니다.
 reason에는 후보마다 어떤 값을 비교했는지 숫자와 함께 적습니다."""
+
+
+def prompt_version():
+    """지시문과 도구 정의의 지문. 평가 뒤에 고쳤는지 결과 파일로 확인할 수 있다."""
+    import hashlib
+    return hashlib.sha256((SYSTEM_PROMPT + json.dumps(TOOLS, ensure_ascii=False, sort_keys=True)).encode()).hexdigest()[:12]
 
 
 def decide(request_id, today, settings, client=None):

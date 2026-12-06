@@ -54,8 +54,7 @@ def build(path, cases=dev_cases):
                 raise ValueError(f"사례 {case.get('case', '?')}를 DB에 넣지 못했습니다: {error!r}") from error
         # 발주 에이전트용: 공급사별 과거 송장 이력과 구매 요청. 없는 사례 파일도 있다.
         for supplier_id, approved, asked in getattr(cases, "HISTORY", ()):
-            item_id, price = next((item, price) for supplier, item, price, _, end in cases.CONTRACT_PRICES
-                                  if supplier == supplier_id and end is None)
+            item_id, price = next((item, price) for supplier, item, price, _, _ in cases.CONTRACT_PRICES if supplier == supplier_id)
             for number in range(approved + asked):
                 tag = f"H{supplier_id[1:]}{number:02d}"
                 day = f"2026-09-{number + 1:02d}"
