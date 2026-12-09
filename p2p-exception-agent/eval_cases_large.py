@@ -5,8 +5,6 @@
 
 사례 목록 보기: .venv/bin/python eval_cases_large.py
 """
-import runpy
-
 import eval_cases as base
 from eval_cases import CONTRACT_PRICES, ITEMS, SUPPLIERS  # noqa: F401  seed.py가 읽는다
 
@@ -24,5 +22,4 @@ for _case in CASES:
     _case["case"] = "L" + _case["case"][1:]
 
 if __name__ == "__main__":
-    base.CASES = CASES
-    runpy.run_path(base.__file__, run_name="__main__")
+    base.show(CASES)

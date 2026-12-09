@@ -55,6 +55,29 @@ def receive(po_line_id, received_date, qty):
         db.execute("UPDATE stock SET on_hand = on_hand + ? WHERE item_id = (SELECT item_id FROM po_lines WHERE id = ?)", (qty, po_line_id))
 
 
+def register_invoice(po_id, invoice_no, invoice_date, lines):
+    """공급사가 보낸 송장을 등록한다. lines는 [(po_line_id, 청구 수량, 청구 단가)]. 새 송장 번호를 돌려준다.
+
+    내용이 발주서와 맞는지는 여기서 보지 않는다. 그것은 규칙과 조사 에이전트가 할 일이다.
+    """
+    date.fromisoformat(invoice_date)
+    if not invoice_no.strip() or not lines:
+        raise ValueError("송장 번호와 품목이 있어야 합니다")
+    found = tools._rows("SELECT supplier_id FROM purchase_orders WHERE id = ?", po_id)
+    if not found:
+        raise ValueError(f"발주서 {po_id}가 없습니다")
+    known = {row["id"] for row in tools._rows("SELECT id FROM po_lines WHERE po_id = ?", po_id)}
+    if any(line not in known for line, _, _ in lines):
+        raise ValueError(f"발주서 {po_id}에 없는 품목이 있습니다")
+    with closing(sqlite3.connect(tools.DB_PATH)) as db, db:
+        invoice_id = f"INV-N{db.execute('SELECT COUNT(*) FROM invoices').fetchone()[0] + 1:04d}"
+        db.execute("INSERT INTO invoices VALUES (?, ?, ?, ?, ?, 'received')",
+                   (invoice_id, found[0]["supplier_id"], invoice_no.strip(), invoice_date, sum(qty * price for _, qty, price in lines)))
+        db.executemany("INSERT INTO invoice_lines (invoice_id, po_line_id, qty, unit_price) VALUES (?, ?, ?, ?)",
+                       [(invoice_id, line, qty, price) for line, qty, price in lines])
+    return invoice_id
+
+
 def due_date(terms, invoice_date):
     """지급 조건 글에서 지급 예정일을 계산한다. 모르는 조건이면 None."""
     day = date.fromisoformat(invoice_date)

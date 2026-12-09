@@ -1,6 +1,7 @@
 """개발용 DB를 새로 만든다. 실행(이 폴더에서): .venv/bin/python seed.py
 
-p2p.db가 있으면 지우고 schema.sql과 dev_cases.py로 다시 만든다. 이전 결정 기록도 함께 지워진다.
+p2p.db가 있으면 지우고 schema.sql과 demo_cases.py(개발용 송장 사례 + 공급사별 과거 송장 이력 + 재고)로 다시 만든다.
+이전 결정 기록도 함께 지워진다.
 """
 import sqlite3
 from contextlib import closing
@@ -69,11 +70,15 @@ def build(path, cases=dev_cases):
                 db.execute("INSERT INTO invoice_lines (invoice_id, po_line_id, qty, unit_price) VALUES (?, ?, 100, ?)", (f"INV-{tag}", line, billed))
                 db.execute("INSERT INTO decisions (invoice_id, decided_by, decision, reason, supplier_message, tool_calls) VALUES (?, ?, ?, ?, '', '[]')",
                            (f"INV-{tag}", "agent" if wrong else "rule", "ask_supplier" if wrong else "approve", "과거 이력(기본 데이터)"))
+                if wrong:  # 끝난 건이므로 반려로 닫는다. 이력 조회는 처음 판단을 세므로 예외 비율은 그대로다.
+                    db.execute("INSERT INTO decisions (invoice_id, decided_by, decision, reason, supplier_message, tool_calls) VALUES (?, 'human', 'reject', '공급사가 정정 송장을 다시 보냄(기본 데이터)', '', '[]')",
+                               (f"INV-{tag}",))
         for request in getattr(cases, "REQUESTS", ()):
             db.execute("INSERT INTO purchase_requests (id, item_id, qty, need_by) VALUES (?, ?, ?, ?)",
                        (request["id"], request["item"], request["qty"], request["need_by"]))
 
 
 if __name__ == "__main__":
-    build(tools.DB_PATH)
-    print(f"{tools.DB_PATH.name}: 사례 {len(dev_cases.CASES)}건")
+    import demo_cases
+    build(tools.DB_PATH, demo_cases)
+    print(f"{tools.DB_PATH.name}: 송장 사례 {len(demo_cases.CASES)}건, 공급사 {len(demo_cases.SUPPLIERS)}곳의 과거 송장 이력, 재고 {len(demo_cases.STOCK)}품목")

@@ -224,8 +224,25 @@ def record(request_id, result, decided_by="agent"):
                    (request_id, decided_by, result["decision"], result["supplier_id"] or None,
                     result["reason"] + (f"\n[경고] {result['warning']}" if result.get("warning") else ""),
                     json.dumps(result["tool_calls"], ensure_ascii=False)))
-        if result["decision"] == "escalate":
-            db.execute("UPDATE purchase_requests SET status = 'escalated' WHERE id = ?", (request_id,))
+        if result["decision"] in ("escalate", "cancel"):
+            db.execute("UPDATE purchase_requests SET status = ? WHERE id = ?",
+                       ("escalated" if result["decision"] == "escalate" else "cancelled", request_id))
+
+
+def review(request_id, action, supplier_id, note, today):
+    """구매 담당자가 넘어온 요청을 처리한다: 공급사를 골라 발주하거나 요청을 취소한다.
+
+    담당자는 납기가 늦거나 한도를 넘는 공급사도 고를 수 있다. 그 품목의 유효한 계약 단가는 있어야 한다.
+    """
+    if action not in ("order", "cancel"):
+        raise ValueError("발주 또는 취소만 고를 수 있습니다")
+    if not note.strip():
+        raise ValueError("사유를 적어야 합니다")
+    if _request(request_id)["status"] != "escalated":
+        raise ValueError(f"구매 요청 {request_id}는 담당자 대기 상태가 아닙니다")
+    if action == "order":
+        place_order(request_id, supplier_id, today)
+    record(request_id, {"decision": action, "supplier_id": supplier_id if action == "order" else "", "reason": note.strip(), "tool_calls": []}, "human")
 
 
 def process(request_id, today, settings, client=None):

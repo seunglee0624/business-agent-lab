@@ -275,9 +275,9 @@ def build(seed=SEED, plan=PLAN):
 CASES = build()
 
 
-if __name__ == "__main__":
+def show(cases):
     names = {"approve": "승인", "hold": "보류", "ask_supplier": "공급사 문의", "escalate": "담당자에게 넘기기"}
-    for case in CASES:
+    for case in cases:
         print(f"\n{case['case']} | {case['type']} | 정답: {'규칙' if case['expected'][0] == 'rule' else '에이전트'}, "
               f"{names[case['expected'][1]]}")
         for po_id, supplier, ordered, status, lines in case["pos"]:
@@ -290,3 +290,7 @@ if __name__ == "__main__":
             print(f"  {label} {invoice_id}({number}) {day} {status} 합계 {total:,}원: "
                   + ", ".join(f"{po} {item} {qty} × {price:,}원" for po, item, qty, price in lines))
         print(f"  근거: {case['reference']}")
+
+
+if __name__ == "__main__":
+    show(CASES)
