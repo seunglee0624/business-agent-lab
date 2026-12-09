@@ -33,9 +33,9 @@ def check(invoice_id, settings):
                   il.qty AS billed_qty, il.unit_price AS billed_price,
                   pl.qty AS po_qty, pl.unit_price AS po_price,
                   (SELECT COALESCE(SUM(r.qty), 0) FROM receipts r WHERE r.po_line_id = pl.id) AS received_qty,
-                  -- shortcut: 상태와 날짜를 가리지 않고 다른 송장의 청구를 모두 센다. 반려된 송장을 다루게 되면 상태로 걸러야 한다.
-                  (SELECT COALESCE(SUM(o.qty), 0) FROM invoice_lines o
-                    WHERE o.po_line_id = pl.id AND o.invoice_id != il.invoice_id) AS other_billed_qty,
+                  -- 반려된 송장의 청구는 세지 않는다. 공급사가 정정 송장을 다시 보내면 그것이 중복으로 걸리기 때문이다.
+                  (SELECT COALESCE(SUM(o.qty), 0) FROM invoice_lines o JOIN invoices oi ON oi.id = o.invoice_id
+                    WHERE o.po_line_id = pl.id AND o.invoice_id != il.invoice_id AND oi.status != 'rejected') AS other_billed_qty,
                   (SELECT c.unit_price FROM contract_prices c
                     WHERE c.supplier_id = po.supplier_id AND c.item_id = pl.item_id
                       AND c.valid_from <= po.order_date AND (c.valid_to IS NULL OR c.valid_to >= po.order_date)
@@ -82,7 +82,7 @@ def check(invoice_id, settings):
     if abs(invoice["total_amount"] - line_sum) > settings["total_tolerance_won"]:
         add("total", f"송장 합계 {invoice['total_amount']}원, 품목별 금액 합 {line_sum}원")
     same_number = tools._rows(
-        "SELECT id FROM invoices WHERE supplier_id = ? AND invoice_no = ? AND id != ?",
+        "SELECT id FROM invoices WHERE supplier_id = ? AND invoice_no = ? AND id != ? AND status != 'rejected'",
         invoice["supplier_id"], invoice["invoice_no"], invoice_id,
     )
     if same_number:

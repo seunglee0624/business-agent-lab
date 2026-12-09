@@ -66,7 +66,7 @@ def build(path, cases=dev_cases):
                 wrong = number < asked  # 서류 오류가 난 송장: 단가를 5% 높게 청구
                 billed = round(price * 1.05) if wrong else price
                 db.execute("INSERT INTO invoices VALUES (?, ?, ?, ?, ?, ?)",
-                           (f"INV-{tag}", supplier_id, f"{supplier_id}-{tag}", day, 100 * billed, "received" if wrong else "paid"))
+                           (f"INV-{tag}", supplier_id, f"{supplier_id}-{tag}", day, 100 * billed, "rejected" if wrong else "paid"))
                 db.execute("INSERT INTO invoice_lines (invoice_id, po_line_id, qty, unit_price) VALUES (?, ?, 100, ?)", (f"INV-{tag}", line, billed))
                 db.execute("INSERT INTO decisions (invoice_id, decided_by, decision, reason, supplier_message, tool_calls) VALUES (?, ?, ?, ?, '', '[]')",
                            (f"INV-{tag}", "agent" if wrong else "rule", "ask_supplier" if wrong else "approve", "과거 이력(기본 데이터)"))

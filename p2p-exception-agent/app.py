@@ -8,8 +8,10 @@
 """
 import json
 import re
+import sqlite3
 import sys
 import threading
+from contextlib import closing
 from datetime import date
 from html import escape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -57,6 +59,9 @@ def review(invoice_id, action, note):
     if state_of(invoice_id) != "escalate":
         raise ValueError(f"송장 {invoice_id}는 담당자 대기 상태가 아닙니다")
     agent.record(invoice_id, {"decision": action, "reason": note.strip(), "supplier_message": "", "tool_calls": []}, "human")
+    if action == "reject":  # 규칙이 반려된 송장의 청구를 중복으로 세지 않게 상태를 남긴다
+        with closing(sqlite3.connect(tools.DB_PATH)) as db, db:
+            db.execute("UPDATE invoices SET status = 'rejected' WHERE id = ?", (invoice_id,))
 
 
 def add_receipt(po_line_id, received_date, qty, settings, client=None):

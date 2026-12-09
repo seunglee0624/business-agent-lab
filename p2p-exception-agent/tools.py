@@ -152,7 +152,8 @@ GET_PAST_INVOICES = {
 
 def get_past_invoices(supplier_id, po_id=None):
     ids = _rows(
-        """SELECT id FROM invoices inv WHERE supplier_id = ?1 AND (?2 IS NULL OR EXISTS (
+        # 담당자가 반려한 송장은 돌려주지 않는다. 규칙(rules.py)과 같은 기준이다.
+        """SELECT id FROM invoices inv WHERE supplier_id = ?1 AND status != 'rejected' AND (?2 IS NULL OR EXISTS (
                SELECT 1 FROM invoice_lines il JOIN po_lines pl ON pl.id = il.po_line_id
                WHERE il.invoice_id = inv.id AND pl.po_id = ?2))
            ORDER BY invoice_date DESC, id DESC LIMIT 20""",

@@ -5,6 +5,7 @@ from types import SimpleNamespace as NS
 
 import app
 import dev_cases
+import purchasing
 import rules
 import seed
 import tools
@@ -56,6 +57,13 @@ with tempfile.TemporaryDirectory() as folder:
     assert raises(app.review, limit, "approve", " ") and raises(app.review, limit, "hold", "사유")
     app.review(limit, "reject", "한도 초과, 분할 청구 요청")
     assert app.state_of(limit) == "reject" and raises(app.review, limit, "approve", "다시")
+    # 반려 뒤 공급사가 같은 번호로 정정 송장을 다시 보내도 중복으로 걸리지 않는다
+    old = tools.get_invoice(limit)
+    assert old["status"] == "rejected"
+    again = purchasing.register_invoice(old["lines"][0]["po_id"], old["invoice_no"], old["invoice_date"],
+                                        [(line["po_line_id"], line["qty"], line["unit_price"]) for line in old["lines"]])
+    assert "duplicate" not in rules.check(again, settings)["kinds"]
+    assert limit not in [each["id"] for each in tools.get_past_invoices(old["supplier_id"])]  # 에이전트의 조회에도 나오지 않는다
 
     page = app.page_invoice(held)
     assert "가짜 &lt;b&gt;근거&lt;/b&gt;" in page and "<b>근거</b>" not in page  # 모델이 쓴 글은 그대로 넣지 않는다

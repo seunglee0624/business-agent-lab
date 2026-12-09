@@ -53,7 +53,7 @@ CREATE TABLE invoices (
     invoice_no   TEXT NOT NULL,         -- 공급사가 매긴 번호
     invoice_date TEXT NOT NULL,
     total_amount INTEGER NOT NULL,
-    status       TEXT NOT NULL DEFAULT 'received'
+    status       TEXT NOT NULL DEFAULT 'received'   -- received, paid, rejected(담당자가 반려)
 );
 
 -- 송장 한 장이 발주서 여러 건을 묶어 청구할 수 있다(po_line_id로 연결).
