@@ -71,5 +71,32 @@ with tempfile.TemporaryDirectory() as folder:
     assert raises(app.page_invoice, "INV-없음")
     index = app.page_index()                            # 재고, 지급 예정이 첫 화면에 나온다
     assert "재고 점검" in index and "지급 예정일" in index and ">부족<" in index
+
+    # 구매 요청 → 발주 에이전트(가짜) → 담당자 발주 → 발주서 화면 → 송장 등록
+    def buyer(decision, supplier):
+        answer = {"decision": decision, "supplier_id": supplier, "reason": "가짜", "warning": "이력 <i>경고</i>" if supplier else ""}
+        lookup = NS(type="tool_use", id="0", name="get_supplier_history", input={"supplier_id": "S01"})
+        replies = iter([NS(stop_reason="tool_use", content=[lookup]),
+                        NS(stop_reason="tool_use", content=[NS(type="tool_use", id="1", name="submit_order_decision", input=answer)])])
+        return NS(messages=NS(create=lambda **request: next(replies)))
+
+    bolt, steel = purchasing.create_requests(app.date.today(), purchasing.load_settings())
+    page = app.page_request(bolt)
+    assert "발주 에이전트에 맡기기" in page and "후보" in page and "PR-" in app.page_index()
+    assert app.source(bolt, buyer("order", "S01"))["decision"] == "order" and raises(app.source, bolt)   # 두 번 맡길 수 없다
+    page = app.page_request(bolt)
+    assert "발주함" in page and "이력 &lt;i&gt;경고&lt;/i&gt;" in page and "조회한 자료 1건" in page and "맡기기" not in page
+    app.source(steel, buyer("escalate", ""))
+    assert "구매 담당자 결정" in app.page_request(steel) and "넘어온 구매 요청" in app.page_index()
+    app.sourcing.review(steel, "order", "S03", "일정 조정", app.date.today().isoformat())
+    assert raises(app.page_request, "999") and raises(app.page_request, "x") and raises(app.page_order, "PO-없음")
+
+    po = f"PO-R{bolt:03d}"
+    line = tools.get_purchase_order(po)["lines"][0]["po_line_id"]
+    assert "송장 등록" in app.page_order(po) and po in app.page_index()                # 열린 발주서 목록에 나온다
+    assert raises(app.register, po, "A-1", "2026-12-20", {}) and raises(app.register, po, "A-1", "2026-12-20", {f"qty_{line}": "-3", f"price_{line}": "120"})
+    assert raises(app.register, po, "A-1", "12/20", {f"qty_{line}": "10", f"price_{line}": "120"})
+    new = app.register(po, "A-1", "2026-12-20", {f"qty_{line}": "5000", f"price_{line}": "120"})
+    assert new in app.page_order(po) and app.state_of(new) is None and po in app.page_invoice(new)
 tools.DB_PATH = original
 print("ok")

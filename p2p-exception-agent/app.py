@@ -1,10 +1,10 @@
 """현황 화면. 실행(이 폴더에서): .venv/bin/python app.py  →  http://127.0.0.1:8000
 
-송장이 들어와 끝까지 처리되는 과정을 보여 준다.
-  - 담당자 처리함: 에이전트나 규칙이 넘긴 건을 담당자가 승인하거나 반려한다.
-  - 보류 건 재처리: 입고를 등록하면 그 발주서를 기다리던 보류 송장을 다시 검사한다.
-  - 공급사별 예외 현황, 재고와 구매 요청, 지급 예정.
-먼저 .venv/bin/python seed.py 로 p2p.db를 만들고, run.py --dev 로 송장을 처리해 두면 볼 것이 생긴다.
+구매에서 지급까지 한 바퀴를 흐름 순서로 보여 준다: 재고 → 구매 요청 → 발주 → 입고 → 송장 → 지급 예정.
+  - 구매 요청: 발주 에이전트가 공급사를 골라 발주하거나 구매 담당자에게 넘긴다. 넘어온 요청은 담당자가 발주하거나 취소한다.
+  - 발주서: 입고를 등록하고 공급사가 보낸 송장을 등록한다. 입고를 등록하면 그 발주서를 기다리던 보류 송장을 다시 검사한다.
+  - 송장: 규칙이 승인하거나 조사 에이전트가 조사한다. 넘어온 건은 담당자가 승인하거나 반려한다.
+먼저 .venv/bin/python seed.py 로 p2p.db를 만든다.
 """
 import json
 import re
@@ -21,12 +21,15 @@ import agent
 import purchasing
 import rules
 import run
+import sourcing
 import tools
 
 LABEL = {"approve": "승인", "hold": "보류", "ask_supplier": "공급사 문의", "escalate": "담당자 대기", "reject": "반려",
          None: "미처리", "paid": "과거 지급"}
 WHO = {"rule": "규칙", "agent": "에이전트", "human": "담당자"}
 REQUEST = {"open": "발주 대기", "ordered": "발주함", "escalated": "담당자 대기", "cancelled": "취소"}
+REQUEST_TAG = {"open": "None", "ordered": "approve", "escalated": "escalate", "cancelled": "reject"}
+SOURCING = {"order": ("발주", "approve"), "escalate": ("담당자에게 넘김", "escalate"), "cancel": ("취소", "reject")}
 
 
 def invoices():
@@ -64,9 +67,16 @@ def review(invoice_id, action, note):
             db.execute("UPDATE invoices SET status = 'rejected' WHERE id = ?", (invoice_id,))
 
 
+def day(text):
+    try:
+        return date.fromisoformat(text)
+    except ValueError:
+        raise ValueError(f"날짜는 2026-12-09처럼 적어야 합니다: {text!r}") from None
+
+
 def add_receipt(po_line_id, received_date, qty, settings, client=None):
     """입고를 등록하고, 그 발주서를 기다리던 보류 송장을 다시 처리한다. 다시 처리한 송장 번호를 돌려준다."""
-    date.fromisoformat(received_date)  # 날짜 형식이 틀리면 ValueError
+    day(received_date)
     if qty <= 0:
         raise ValueError("입고 수량은 1 이상이어야 합니다")
     line = tools._rows("SELECT pl.po_id, po.status FROM po_lines pl JOIN purchase_orders po ON po.id = pl.po_id WHERE pl.id = ?", po_line_id)
@@ -84,6 +94,28 @@ def add_receipt(po_line_id, received_date, qty, settings, client=None):
     return again
 
 
+def source(request_id, client=None):
+    """구매 요청 한 건을 발주 에이전트에 맡긴다."""
+    return sourcing.process(request_id, date.today().isoformat(), purchasing.load_settings(), client)
+
+
+def register(po_id, invoice_no, invoice_date, form):
+    """발주서 화면의 송장 등록 양식을 읽어 송장을 만든다. 수량을 적은 품목만 청구 품목이 된다."""
+    known = tools._rows("SELECT id FROM po_lines WHERE po_id = ?", po_id)
+    if not known:
+        raise ValueError(f"발주서 {po_id}가 없습니다")
+    day(invoice_date)
+    lines = []
+    for row in known:
+        qty, price = form.get(f"qty_{row['id']}", "").strip(), form.get(f"price_{row['id']}", "").strip()
+        if not qty:
+            continue
+        if not (qty.isdigit() and price.isdigit() and int(qty) > 0):
+            raise ValueError("청구 수량과 단가는 0보다 큰 숫자로 적어야 합니다")
+        lines.append((row["id"], int(qty), int(price)))
+    return purchasing.register_invoice(po_id, invoice_no, invoice_date, lines)
+
+
 def process(invoice_id, settings, client=None):
     if state_of(invoice_id) is not None:
         raise ValueError(f"송장 {invoice_id}는 이미 처리됐습니다")
@@ -92,29 +124,54 @@ def process(invoice_id, settings, client=None):
 
 # 화면 ----------------------------------------------------------------------
 
+FONT_SHEET = "https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+KR:wght@400;500;600;700&display=swap"
+
+# 어두운 바탕, 왼쪽 메뉴, 둥근 판, 초록 강조. 글꼴을 못 받아 오면(인터넷 없음) 시스템 글꼴로 보인다.
 STYLE = """
-body{font-family:system-ui,"Malgun Gothic",sans-serif;margin:0;background:#f6f6f4;color:#1c1c1c;line-height:1.5}
-main{max-width:1080px;margin:0 auto;padding:20px 20px 60px}
-h1{font-size:1.35rem;margin:0 0 4px} h2{font-size:1.05rem;margin:28px 0 8px}
-a{color:#0b57a4} .sub{color:#555;font-size:.9rem}
-table{width:100%;border-collapse:collapse;background:#fff;font-size:.9rem}
-th,td{border-bottom:1px solid #ddd;padding:7px 9px;text-align:left;vertical-align:top}
-th{background:#ececea;font-weight:600} table.inv th,table.inv td:not(:last-child){white-space:nowrap} td.n,th.n{text-align:right;font-variant-numeric:tabular-nums}
-.tag{display:inline-block;padding:1px 8px;border-radius:3px;font-size:.82rem;font-weight:600;border:1px solid}
-.approve{color:#17603a;background:#e6f3ea}.hold{color:#7a5200;background:#fbf0d5}.ask_supplier{color:#1d4f91;background:#e5eefb}
-.escalate{color:#8f1d1d;background:#fbe6e6}.reject{color:#3b3b3b;background:#e4e4e4}.None{color:#555;background:#fff}.paid{color:#555;background:#f0f0f0}
-.cards{display:flex;gap:10px;flex-wrap:wrap;margin:14px 0}
-.card{background:#fff;border:1px solid #ddd;padding:10px 16px;min-width:108px}
-.card b{display:block;font-size:1.5rem}
-.box{background:#fff;border:1px solid #ddd;padding:12px 16px;margin:10px 0}
-.reason{white-space:pre-wrap} pre{white-space:pre-wrap;word-break:break-all;font-size:.8rem;background:#f3f3f1;padding:8px;margin:6px 0}
-form.inline{display:inline} label{display:block;margin:6px 0 2px;font-size:.88rem;font-weight:600}
-input,textarea,button{font:inherit;padding:5px 8px} textarea{width:100%;box-sizing:border-box}
-button{cursor:pointer;border:1px solid #555;background:#fff;border-radius:3px} button.go{background:#17603a;color:#fff;border-color:#17603a}
-button.no{background:#8f1d1d;color:#fff;border-color:#8f1d1d}
-.msg{background:#fff7d6;border:1px solid #d9b100;padding:8px 12px;margin:10px 0}
-.empty{color:#666;padding:8px 0}
+html{color-scheme:dark}
+body{font-family:"IBM Plex Sans KR",system-ui,"Malgun Gothic",sans-serif;margin:0;background:#121212;color:#fff;line-height:1.5}
+nav{position:fixed;top:0;left:0;bottom:0;width:220px;background:#000;padding:22px 12px;box-sizing:border-box;overflow:auto}
+nav .brand{font-size:1.15rem;font-weight:800;padding:0 12px 16px;letter-spacing:-.02em} nav .brand span{color:#1ed760}
+nav a{display:block;padding:9px 12px;border-radius:6px;color:#b3b3b3;text-decoration:none;font-weight:600;font-size:.92rem}
+nav a:hover,nav a:focus-visible{color:#fff;background:#1f1f1f}
+main{margin-left:220px;padding:28px 32px 70px;min-height:100vh;box-sizing:border-box;background:linear-gradient(#1d3a2a,#121212 300px)}
+main>*{max-width:1120px}
+h1{font-size:2rem;font-weight:800;letter-spacing:-.03em;margin:0 0 6px} h2{font-size:1.3rem;font-weight:700;letter-spacing:-.02em;margin:36px 0 10px;scroll-margin-top:16px}
+h3{font-size:.95rem;margin:18px 0 6px;color:#b3b3b3}
+a{color:#fff} a:hover{color:#1ed760} .sub{color:#b3b3b3;font-size:.9rem}
+table{width:100%;border-collapse:collapse;background:#181818;font-size:.9rem;border-radius:8px;overflow:hidden}
+th,td{border-bottom:1px solid #2a2a2a;padding:9px 12px;text-align:left;vertical-align:top}
+tr:last-child td{border-bottom:0} tr:hover td{background:#232323}
+th{color:#b3b3b3;font-weight:600;font-size:.8rem} table.inv th,table.inv td:not(:last-child){white-space:nowrap} td.n,th.n{text-align:right;font-variant-numeric:tabular-nums}
+.tag{display:inline-block;padding:2px 10px;border-radius:500px;font-size:.8rem;font-weight:700}
+.approve{color:#1ed760;background:#173524}.hold{color:#ffd166;background:#3a3010}.ask_supplier{color:#8ec1ff;background:#16283f}
+.escalate{color:#ff9a9a;background:#421c1c}.reject,.None,.paid{color:#c8c8c8;background:#2a2a2a}
+.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px;margin:18px 0}
+.card{background:#181818;border-radius:8px;padding:14px 16px;color:#b3b3b3;font-size:.88rem;font-weight:600}
+.card b{display:block;font-size:2rem;font-weight:800;color:#fff;font-variant-numeric:tabular-nums} .card.due b{color:#1ed760}
+.stock{position:relative;display:flex;gap:2px;height:14px;min-width:260px;margin:5px 0 14px}
+.stock i{display:block;height:100%;border-radius:4px;min-width:3px} .stock i.hand,.key.hand{background:#338ced}.stock i.order,.key.order{background:#e76624}.stock i.asked,.key.asked{background:#00a888}
+.stock u{position:absolute;top:-4px;bottom:-4px;width:2px;background:#fff;text-decoration:none}
+.stock u::after{content:"안전 재고";position:absolute;top:100%;left:50%;transform:translateX(-50%);font-size:.68rem;color:#b3b3b3;white-space:nowrap}
+.legend{font-size:.82rem;color:#b3b3b3;margin:0 0 8px} .key{display:inline-block;width:10px;height:10px;border-radius:2px;margin:0 5px 0 14px} .key.safe{background:#fff;width:2px;height:12px;vertical-align:-2px}
+.bar{display:inline-block;height:.6em;background:#ff9a9a;border-radius:500px;margin-right:8px;vertical-align:baseline}
+.box{background:#181818;border-radius:8px;padding:14px 18px;margin:10px 0}
+.reason{white-space:pre-wrap} pre{white-space:pre-wrap;word-break:break-all;font-size:.8rem;background:#0a0a0a;padding:10px;margin:6px 0;border-radius:6px;color:#d0d0d0}
+form.inline{display:inline} label{display:block;margin:8px 0 3px;font-size:.85rem;font-weight:600;color:#b3b3b3}
+input,textarea,select,button{font:inherit} input,textarea,select{padding:7px 10px;background:#2a2a2a;color:#fff;border:1px solid #535353;border-radius:6px}
+textarea{width:100%;box-sizing:border-box}
+button{cursor:pointer;padding:8px 20px;border:1px solid #7c7c7c;background:transparent;color:#fff;border-radius:500px;font-weight:700}
+button:hover{border-color:#fff} button.go{background:#1ed760;color:#000;border-color:#1ed760} button.go:hover{background:#3be477}
+button.no{background:#c0392b;color:#fff;border-color:#c0392b}
+:focus-visible{outline:2px solid #fff;outline-offset:2px}
+.msg{background:#1f1f1f;border-left:4px solid #1ed760;border-radius:6px;padding:10px 14px;margin:0 0 16px}
+.empty{color:#b3b3b3;padding:8px 0}
+details>summary{cursor:pointer;margin:36px 0 10px;font-weight:700;font-size:1.1rem}
+@media(max-width:820px){nav{position:static;width:auto;padding:12px}nav a{display:inline-block}main{margin-left:0;padding:20px 16px 60px}}
 """
+
+MENU = [("/", "현황"), ("/#stock", "1. 재고와 구매 요청"), ("/#orders", "2. 발주서와 입고"), ("/#invoices", "3. 송장"),
+        ("/#pay", "4. 지급 예정"), ("/#suppliers", "5. 공급사별 예외 현황")]
 
 
 def tag(state):
@@ -127,8 +184,11 @@ def won(amount):
 
 def layout(title, body, message=""):
     note = f'<p class="msg" role="status">{escape(message)}</p>' if message else ""
+    menu = "".join(f'<a href="{href}">{label}</a>' for href, label in MENU)
     return (f'<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
-            f"<title>{escape(title)}</title><style>{STYLE}</style></head><body><main>{note}{body}</main></body></html>")
+            f'<title>{escape(title)}</title><link rel="stylesheet" href="{FONT_SHEET}"><style>{STYLE}</style></head><body>'
+            f'<nav aria-label="메뉴"><div class="brand">구매<span>–</span>지급</div>{menu}</nav>'
+            f"<main>{note}{body}</main></body></html>")
 
 
 def invoice_table(rows, empty):
@@ -147,8 +207,14 @@ def invoice_table(rows, empty):
 def page_index(message=""):
     rows = invoices()
     by = lambda state: [row for row in rows if row["state"] == state]  # noqa: E731
-    cards = "".join(f'<div class="card"><b>{len(by(state))}</b>{LABEL[state]}</div>'
-                    for state in ("escalate", "hold", "ask_supplier", "approve", "reject", None))
+    requests = tools._rows(
+        """SELECT pr.id, i.part_no, i.name, pr.qty, i.unit, pr.need_by, pr.status, pr.po_id
+           FROM purchase_requests pr JOIN items i ON i.id = pr.item_id ORDER BY pr.id DESC""")
+    waiting = [row for row in requests if row["status"] == "open"]
+    counts = [(sum(row["status"] == "escalated" for row in requests), "넘어온 구매 요청"), (len(waiting), "발주 대기 요청"),
+              (len(by("escalate")), "송장 담당자 대기"), (len(by("hold")), "보류 송장"), (len(by("ask_supplier")), "공급사 문의"), (len(by(None)), "미처리 송장")]
+    # 할 일만 센다. 끝난 건(승인, 반려)은 아래 전체 송장에 있다.
+    cards = "".join(f'<div class="card{" due" if n else ""}"><b>{n}</b>{label}</div>' for n, label in counts)
     suppliers = tools._rows(
         """SELECT s.name, COUNT(*) AS total, SUM(f.decided_by = 'rule') AS by_rule, SUM(f.decided_by = 'agent') AS by_agent,
                   SUM(f.decided_by = 'agent' AND f.decision = 'ask_supplier') AS asked,
@@ -160,24 +226,43 @@ def page_index(message=""):
     )
     supplier_rows = "".join(
         f'<tr><td>{escape(row["name"])}</td><td class="n">{row["total"]}</td><td class="n">{row["by_rule"]}</td>'
-        f'<td class="n">{row["by_agent"]}</td><td class="n">{100 * row["by_agent"] / row["total"]:.0f}%</td>'
+        f'<td class="n">{row["by_agent"]}</td><td><span class="bar" style="width:{100 * row["by_agent"] / row["total"]:.0f}px"></span>{100 * row["by_agent"] / row["total"]:.0f}%</td>'
         f'<td class="n">{row["asked"]}</td><td class="n">{row["held"]}</td><td class="n">{row["escalated"]}</td></tr>'
         for row in suppliers
     )
     todo = by(None)
+    def stock_bar(row):
+        """재고·발주 잔량·요청 중을 이어 붙인 막대와 안전 재고 선. 품목마다 단위가 달라 길이는 그 품목 안에서의 비율이다."""
+        scale = max(row["on_hand"] + row["on_order"] + row["requested"], row["safety_stock"] * 1.25, 1)
+        parts = "".join(f'<i class="{kind}" style="width:{100 * row[key] / scale:.1f}%" title="{label} {row[key]:,} {escape(row["unit"])}"></i>'
+                        for kind, key, label in (("hand", "on_hand", "재고"), ("order", "on_order", "발주 잔량"), ("asked", "requested", "요청 중")) if row[key])
+        return (f'<div class="stock" role="img" aria-label="재고 {row["on_hand"]:,}, 발주 잔량 {row["on_order"]:,}, 요청 중 {row["requested"]:,}, 안전 재고 {row["safety_stock"]:,}">'
+                f'{parts}<u style="left:{100 * row["safety_stock"] / scale:.1f}%" title="안전 재고 {row["safety_stock"]:,} {escape(row["unit"])}"></u></div>')
+
     stock_rows = "".join(
-        f'<tr><td>{escape(row["part_no"])} {escape(row["name"])}</td><td class="n">{row["on_hand"]:,}</td><td class="n">{row["on_order"]:,}</td>'
+        f'<tr><td>{escape(row["part_no"])} {escape(row["name"])}</td><td>{stock_bar(row)}</td><td class="n">{row["on_hand"]:,}</td><td class="n">{row["on_order"]:,}</td>'
         f'<td class="n">{row["requested"]:,}</td><td class="n">{row["safety_stock"]:,}</td>'
         f'<td>{"<span class=\"tag escalate\">부족</span>" if row["short"] else ""}</td></tr>'
         for row in purchasing.stock_status()
     )
-    requests = tools._rows(
-        """SELECT pr.id, i.part_no, i.name, pr.qty, i.unit, pr.need_by, pr.status, pr.po_id
-           FROM purchase_requests pr JOIN items i ON i.id = pr.item_id ORDER BY pr.id DESC""")
     request_rows = "".join(
-        f'<tr><td>PR-{row["id"]}</td><td>{escape(row["part_no"])} {escape(row["name"])}</td><td class="n">{row["qty"]:,} {escape(row["unit"])}</td>'
-        f'<td>{escape(row["need_by"])}</td><td>{REQUEST[row["status"]]}</td><td>{escape(row["po_id"] or "")}</td></tr>'
+        f'<tr><td><a href="/request/{row["id"]}">PR-{row["id"]}</a></td><td>{escape(row["part_no"])} {escape(row["name"])}</td>'
+        f'<td class="n">{row["qty"]:,} {escape(row["unit"])}</td><td>{escape(row["need_by"])}</td>'
+        f'<td><span class="tag {REQUEST_TAG[row["status"]]}">{REQUEST[row["status"]]}</span></td>'
+        f'<td>{order_link(row["po_id"]) if row["po_id"] else ""}</td></tr>'
         for row in requests
+    )
+    source_all = ('<form method="post" action="/source-all"><p><button>발주 대기 요청 모두 발주 에이전트에 맡기기</button> '
+                  '<span class="sub">공급사를 골라 발주하거나 담당자에게 넘긴다(과금, 건당 10~20초).</span></p></form>') if waiting else ""
+    orders = tools._rows(
+        """SELECT po.id, s.name AS supplier_name, po.order_date, i.part_no, i.name, i.unit, pl.qty,
+                  (SELECT COALESCE(SUM(r.qty), 0) FROM receipts r WHERE r.po_line_id = pl.id) AS received
+           FROM purchase_orders po JOIN suppliers s ON s.id = po.supplier_id JOIN po_lines pl ON pl.po_id = po.id
+           JOIN items i ON i.id = pl.item_id WHERE po.status = 'open' ORDER BY po.order_date DESC, po.id, pl.id""")
+    order_rows = "".join(
+        f'<tr><td>{order_link(row["id"])}</td><td>{escape(row["supplier_name"])}</td><td>{escape(row["order_date"])}</td>'
+        f'<td>{escape(row["part_no"])} {escape(row["name"])}</td><td class="n">{row["qty"]:,} {escape(row["unit"])}</td><td class="n">{row["received"]:,}</td></tr>'
+        for row in orders
     )
     schedule = purchasing.payment_schedule()
     pay_rows = "".join(
@@ -188,31 +273,147 @@ def page_index(message=""):
     run_all = ('<form method="post" action="/process-all"><button>미처리 송장 모두 처리</button> '
                '<span class="sub">불일치가 있는 건은 에이전트를 부른다(과금, 건당 10~20초).</span></form>') if todo else ""
     body = (
-        "<h1>구매–지급 예외 송장 현황</h1>"
-        '<p class="sub">정상 건은 규칙이 자동 승인하고, 어긋난 건만 에이전트가 조사한다. 넘어온 건은 담당자가 정한다.</p>'
+        "<h1>구매–지급 현황</h1>"
+        '<p class="sub">재고가 모자라면 구매 요청이 생기고, 발주 에이전트가 공급사를 골라 발주한다. 송장은 규칙이 대조해 승인하고, 어긋난 건만 조사 에이전트가 본다. '
+        "에이전트가 정하지 못한 건은 담당자가 정한다.</p>"
         f'<div class="cards">{cards}</div>'
-        f"<h2>담당자 처리함</h2>{invoice_table(by('escalate'), '담당자가 볼 건이 없습니다.')}"
-        f"<h2>보류 중 (입고를 기다림)</h2>{invoice_table(by('hold'), '보류 중인 건이 없습니다.')}"
-        f"<h2>공급사 문의</h2>{invoice_table(by('ask_supplier'), '공급사에 문의할 건이 없습니다.')}"
-        f"<h2>미처리</h2>{invoice_table(todo, '처리하지 않은 송장이 없습니다.')}{run_all}"
-        "<h2>재고와 구매 요청</h2>"
-        + (f'<table><tr><th>품목</th><th class="n">재고</th><th class="n">발주 잔량</th><th class="n">요청 중</th><th class="n">안전 재고</th><th></th></tr>{stock_rows}</table>'
+        '<h2 id="stock">1. 재고와 구매 요청</h2>'
+        + ('<p class="legend"><span class="key hand" style="margin-left:0"></span>재고<span class="key order"></span>발주 잔량<span class="key asked"></span>요청 중'
+           '<span class="key safe"></span>안전 재고(구매 요청을 만드는 기준선) · 세 가지를 합친 막대가 흰 선에 못 미치면 정해 둔 수량만큼 구매 요청을 만든다. 길이는 품목별 비율이다.</p>'
+           f'<table><tr><th>품목</th><th>한눈에 보기</th><th class="n">재고</th><th class="n">발주 잔량</th><th class="n">요청 중</th><th class="n">안전 재고</th><th></th></tr>{stock_rows}</table>'
            '<form method="post" action="/check-stock"><p><button>재고 점검</button> '
            '<span class="sub">재고 + 발주 잔량 + 요청 중인 수량이 안전 재고보다 적은 품목에 구매 요청을 만든다(규칙).</span></p></form>' if stock_rows
            else '<p class="empty">재고를 관리하는 품목이 없습니다.</p>')
-        + (f'<table><tr><th>요청</th><th>품목</th><th class="n">수량</th><th>필요일</th><th>상태</th><th>발주서</th></tr>{request_rows}</table>' if request_rows else "")
-        + "<h2>지급 예정</h2>"
+        + (f'<table><tr><th>요청</th><th>품목</th><th class="n">수량</th><th>필요일</th><th>상태</th><th>발주서</th></tr>{request_rows}</table>{source_all}' if request_rows
+           else '<p class="empty">구매 요청이 없습니다.</p>')
+        + '<h2 id="orders">2. 발주서와 입고</h2>'
+        + ('<p class="sub">입고가 더 올 수 있는 발주서. 발주서를 열어 입고와 송장을 등록한다.</p>'
+           f'<table><tr><th>발주서</th><th>공급사</th><th>발주일</th><th>품목</th><th class="n">발주 수량</th><th class="n">입고 합계</th></tr>{order_rows}</table>' if order_rows
+           else '<p class="empty">열린 발주서가 없습니다.</p>')
+        + f"<h2 id=\"invoices\">3. 송장</h2><h3>담당자 처리함</h3>{invoice_table(by('escalate'), '담당자가 볼 건이 없습니다.')}"
+        f"<h3>보류 중 (입고를 기다림)</h3>{invoice_table(by('hold'), '보류 중인 건이 없습니다.')}"
+        f"<h3>공급사 문의</h3>{invoice_table(by('ask_supplier'), '공급사에 문의할 건이 없습니다.')}"
+        f"<h3>미처리</h3>{invoice_table(todo, '처리하지 않은 송장이 없습니다.')}{run_all}"
+        '<h2 id="pay">4. 지급 예정</h2>'
         + (f'<p class="sub">승인됐고 아직 지급하지 않은 송장. 합계 {won(sum(row["total_amount"] for row in schedule))}.</p>'
            f'<table><tr><th>송장</th><th>공급사</th><th>지급 조건</th><th>지급 예정일</th><th class="n">금액</th></tr>{pay_rows}</table>' if schedule
            else '<p class="empty">지급할 송장이 없습니다.</p>')
-        + "<h2>공급사별 예외 현황</h2>"
-        + ('<p class="sub">처음 판단 기준. 예외 비율이 높은 공급사부터.</p><table><tr><th>공급사</th><th class="n">처리한 송장</th>'
-           '<th class="n">규칙이 결정</th><th class="n">에이전트로 넘어감</th><th class="n">예외 비율</th><th class="n">공급사 문의</th>'
+        + '<h2 id="suppliers">5. 공급사별 예외 현황</h2>'
+        + ('<p class="sub">송장의 처음 판단 기준. 발주 에이전트가 공급사를 고를 때 이 이력을 조회한다.</p><table><tr><th>공급사</th><th class="n">처리한 송장</th>'
+           '<th class="n">규칙이 결정</th><th class="n">에이전트로 넘어감</th><th>예외 비율</th><th class="n">공급사 문의</th>'
            f'<th class="n">보류</th><th class="n">담당자에게</th></tr>{supplier_rows}</table>' if suppliers
            else '<p class="empty">아직 처리한 송장이 없습니다.</p>')
-        + f"<h2>전체 송장</h2>{invoice_table(rows, '송장이 없습니다.')}"
+        + f"<details><summary>전체 송장 {len(rows)}건</summary>{invoice_table(rows, '송장이 없습니다.')}</details>"
     )
-    return layout("구매–지급 예외 송장 현황", body, message)
+    return layout("구매–지급 현황", body, message)
+
+
+def order_link(po_id):
+    return f'<a href="/order/{escape(po_id)}">{escape(po_id)}</a>'
+
+
+def trail_box(label, state, row):
+    """결정 기록 한 건: 누가, 무엇을, 왜, 무엇을 조회하고."""
+    calls = json.loads(row["tool_calls"] or "[]")
+    looked = "".join(f"<pre>{escape(call['tool'])}({escape(json.dumps(call['input'], ensure_ascii=False))})\n→ {escape(str(call['result']))}</pre>"
+                     for call in calls)
+    return (f'<div class="box"><span class="tag {state}">{label}</span> <b>{WHO[row["decided_by"]]}</b> <span class="sub">{escape(row["created_at"])} (UTC)</span>'
+            f'<p class="reason">{escape(row["reason"])}</p>'
+            + (f'<p><b>공급사 문의 초안</b></p><p class="reason">{escape(row["supplier_message"])}</p>' if row.get("supplier_message") else "")
+            + (f"<details><summary>조회한 자료 {len(calls)}건</summary>{looked}</details>" if calls else "") + "</div>")
+
+
+def page_request(request_id, message=""):
+    try:
+        request = sourcing._request(int(request_id))
+    except ValueError:
+        raise ValueError(f"구매 요청 {request_id}가 없습니다") from None
+    po_id = tools._rows("SELECT po_id FROM purchase_requests WHERE id = ?", request["id"])[0]["po_id"]
+    try:
+        options = sourcing.get_supplier_options(request["id"], date.today().isoformat())
+    except ValueError as error:
+        options = str(error)
+    if isinstance(options, list):
+        rates = {row["supplier_id"]: sourcing.get_supplier_history(row["supplier_id"]) for row in options}
+        yes = lambda ok: "맞춤" if ok else "못 맞춤"  # noqa: E731
+        option_rows = "".join(
+            f'<tr><td>{escape(row["supplier_name"])}</td><td class="n">{"없음" if row["unit_price"] is None else won(row["unit_price"])}</td>'
+            f'<td class="n">{"" if row["order_total"] is None else won(row["order_total"])}</td>'
+            f'<td>{escape(row["earliest_delivery"])} ({yes(row["meets_need_by"])})</td><td>{row["min_order_qty"]:,} ({yes(row["meets_min_order_qty"])})</td>'
+            f'<td class="n">{rates[row["supplier_id"]]["invoice_count"]}건 중 {rates[row["supplier_id"]]["ask_supplier_count"]}건</td>'
+            f'<td>{"후보" if row["eligible"] else "후보 아님"}</td></tr>'
+            for row in options
+        )
+        table = ('<p class="sub">오늘 발주한다고 보고 계산한 값. 발주 에이전트가 조회하는 자료와 같다.</p>'
+                 '<table><tr><th>공급사</th><th class="n">계약 단가</th><th class="n">발주 금액</th><th>가장 빠른 입고일</th><th>최소 발주 수량</th>'
+                 f'<th class="n">송장 이력 (공급사 문의)</th><th></th></tr>{option_rows}</table>')
+    else:
+        table = f'<p class="empty">공급사 조건을 계산하지 못했습니다: {escape(options)}</p>'
+    trail = "".join(trail_box(*SOURCING[row["decision"]], row) for row in
+                    tools._rows("SELECT * FROM sourcing_decisions WHERE request_id = ? ORDER BY id", request["id"]))
+    action = ""
+    if request["status"] == "open":
+        action = (f'<form method="post" action="/source"><input type="hidden" name="request_id" value="{request["id"]}">'
+                  '<p><button class="go">발주 에이전트에 맡기기</button> <span class="sub">공급사를 골라 발주하거나 담당자에게 넘긴다(과금, 10~20초).</span></p></form>')
+    elif request["status"] == "escalated":
+        choices = "".join(f'<option value="{escape(row["supplier_id"])}">{escape(row["supplier_name"])}</option>'
+                          for row in (options if isinstance(options, list) else []) if row["unit_price"] is not None)
+        action = (f'<h2>구매 담당자 결정</h2><form class="box" method="post" action="/request-review"><input type="hidden" name="request_id" value="{request["id"]}">'
+                  + (f'<label for="supplier">발주할 공급사</label><select id="supplier" name="supplier_id">{choices}</select>' if choices else "")
+                  + '<label for="note">사유 (필수)</label><textarea id="note" name="note" rows="2" required></textarea><p>'
+                  + ('<button class="go" name="action" value="order">이 공급사에 발주</button> ' if choices else "")
+                  + '<button class="no" name="action" value="cancel">요청 취소</button></p></form>')
+    body = (
+        f'<p><a href="/">← 현황으로</a></p><h1>구매 요청 PR-{request["id"]} <span class="tag {REQUEST_TAG[request["status"]]}">{REQUEST[request["status"]]}</span></h1>'
+        f'<p class="sub">{escape(request["part_no"])} {escape(request["item_name"])} · 수량 {request["qty"]:,} {escape(request["unit"])} · 필요일 {escape(request["need_by"])}'
+        + (f" · 발주서 {order_link(po_id)}" if po_id else "") + "</p>"
+        f"<h2>공급사와 조건</h2>{table}{action}"
+        f"<h2>처리 이력</h2>{trail or '<p class=\"empty\">아직 처리하지 않았습니다.</p>'}"
+    )
+    return layout(f"구매 요청 PR-{request['id']}", body, message)
+
+
+def page_order(po_id, message=""):
+    order = tools.get_purchase_order(po_id)
+    received = tools._rows(
+        "SELECT r.po_line_id, r.received_date, r.qty FROM receipts r JOIN po_lines pl ON pl.id = r.po_line_id"
+        " WHERE pl.po_id = ? ORDER BY r.received_date, r.id", po_id)
+    hidden = f'<input type="hidden" name="po_id" value="{escape(po_id)}">'
+    lines = bill = ""
+    for line in order["lines"]:
+        number = line["po_line_id"]
+        mine = [row for row in received if row["po_line_id"] == number]
+        total = sum(row["qty"] for row in mine)
+        history = ", ".join(f'{row["received_date"]} {row["qty"]:,}' for row in mine) or "없음"
+        form = ""
+        if order["status"] == "open":
+            form = (f'<form method="post" action="/receipt">{hidden}<input type="hidden" name="po_line_id" value="{number}">'
+                    f'<label for="d{number}">입고일</label><input id="d{number}" type="date" name="received_date" value="{date.today()}" required>'
+                    f'<label for="q{number}">입고 수량</label><input id="q{number}" type="number" name="qty" min="1" required> '
+                    "<button>입고 등록</button></form>")
+        lines += (f'<div class="box">{escape(line["part_no"])} {escape(line["item_name"])} · 발주 {line["qty"]:,} {escape(line["unit"])} × {won(line["unit_price"])}'
+                  f" · 입고 합계 {total:,} ({history}){form}</div>")
+        bill += (f'<tr><td>{escape(line["part_no"])} {escape(line["item_name"])}</td>'
+                 f'<td><label for="bq{number}">청구 수량</label><input id="bq{number}" type="number" name="qty_{number}" min="1" value="{total or ""}"></td>'
+                 f'<td><label for="bp{number}">청구 단가(원)</label><input id="bp{number}" type="number" name="price_{number}" min="1" value="{line["unit_price"]}"></td></tr>')
+    billed = tools._rows(
+        """SELECT DISTINCT il.invoice_id FROM invoice_lines il JOIN po_lines pl ON pl.id = il.po_line_id
+           WHERE pl.po_id = ? ORDER BY il.invoice_id""", po_id)
+    mine = {row["invoice_id"] for row in billed}
+    request = tools._rows("SELECT id FROM purchase_requests WHERE po_id = ?", po_id)
+    body = (
+        f'<p><a href="/">← 현황으로</a></p><h1>발주서 {escape(po_id)}</h1>'
+        f'<p class="sub">{escape(order["supplier_name"])} · 발주일 {escape(order["order_date"])} · 상태 {escape(order["status"])}'
+        + (f' · <a href="/request/{request[0]["id"]}">구매 요청 PR-{request[0]["id"]}</a>' if request else "") + "</p>"
+        f"<h2>품목과 입고</h2>{lines}"
+        f"<h2>이 발주서의 송장</h2>{invoice_table([row for row in invoices() if row['id'] in mine], '아직 송장이 없습니다.')}"
+        f'<h2>송장 등록</h2><form class="box" method="post" action="/register">{hidden}'
+        '<p class="sub">공급사가 보낸 송장을 적힌 그대로 옮긴다. 수량을 비운 품목은 청구하지 않은 것으로 본다. 맞는지는 등록한 뒤 규칙과 조사 에이전트가 본다.</p>'
+        '<label for="no">공급사 송장 번호</label><input id="no" name="invoice_no" required>'
+        f'<label for="day">송장일</label><input id="day" type="date" name="invoice_date" value="{date.today()}" required>'
+        f"<table>{bill}</table><p><button>송장 등록</button></p></form>"
+    )
+    return layout(f"발주서 {po_id}", body, message)
 
 
 def page_invoice(invoice_id, message=""):
@@ -220,7 +421,7 @@ def page_invoice(invoice_id, message=""):
     state = state_of(invoice_id)
     supplier = tools._rows("SELECT name, payment_terms FROM suppliers WHERE id = ?", invoice["supplier_id"])[0]
     lines = "".join(
-        f'<tr><td>{escape(line["po_id"])}</td><td>{escape(line["part_no"])} {escape(line["item_name"])}</td>'
+        f'<tr><td>{order_link(line["po_id"])}</td><td>{escape(line["part_no"])} {escape(line["item_name"])}</td>'
         f'<td class="n">{line["qty"]:,} {escape(line["unit"])}</td><td class="n">{won(line["unit_price"])}</td></tr>'
         for line in invoice["lines"]
     )
@@ -243,15 +444,7 @@ def page_invoice(invoice_id, message=""):
             orders += (f'<div class="box"><b>{escape(po_id)}</b> · {escape(order["supplier_name"])} · 발주일 {escape(order["order_date"])} · 상태 {escape(order["status"])}<br>'
                        f'{escape(line["part_no"])} 발주 {line["qty"]:,} × {won(line["unit_price"])} · 입고 합계 {sum(row["qty"] for row in mine):,} ({history}){form}</div>')
     decisions = tools._rows("SELECT * FROM decisions WHERE invoice_id = ? ORDER BY id", invoice_id)
-    trail = ""
-    for row in decisions:
-        calls = json.loads(row["tool_calls"] or "[]")
-        looked = "".join(f"<pre>{escape(call['tool'])}({escape(json.dumps(call['input'], ensure_ascii=False))})\n→ {escape(str(call['result']))}</pre>"
-                         for call in calls)
-        trail += (f'<div class="box">{tag(row["decision"])} <b>{WHO[row["decided_by"]]}</b> <span class="sub">{escape(row["created_at"])} (UTC)</span>'
-                  f'<p class="reason">{escape(row["reason"])}</p>'
-                  + (f'<p><b>공급사 문의 초안</b></p><p class="reason">{escape(row["supplier_message"])}</p>' if row["supplier_message"] else "")
-                  + (f"<details><summary>조회한 자료 {len(calls)}건</summary>{looked}</details>" if calls else "") + "</div>")
+    trail = "".join(trail_box(LABEL[row["decision"]], row["decision"], row) for row in decisions)
     action = ""
     if state == "escalate":
         action = (f'<h2>담당자 결정</h2><form class="box" method="post" action="/review"><input type="hidden" name="invoice_id" value="{escape(invoice_id)}">'
@@ -271,6 +464,9 @@ def page_invoice(invoice_id, message=""):
     return layout(invoice_id, body, message)
 
 
+PAGES = {"invoice": page_invoice, "request": page_request, "order": page_order}
+
+
 # 서버 ----------------------------------------------------------------------
 
 class Handler(BaseHTTPRequestHandler):
@@ -287,11 +483,11 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         try:
-            found = re.fullmatch(r"/invoice/([\w-]+)", self.path)
+            found = re.fullmatch(r"/(invoice|request|order)/([\w-]+)", self.path)
             if self.path == "/":
                 self.send(page_index())
             elif found:
-                self.send(page_invoice(found.group(1)))
+                self.send(PAGES[found.group(1)](found.group(2)))
             else:
                 self.send(layout("없는 주소", '<p>없는 주소입니다. <a href="/">현황으로</a></p>'), 404)
         except ValueError as error:
@@ -302,16 +498,23 @@ class Handler(BaseHTTPRequestHandler):
         size = int(self.headers.get("Content-Length") or 0)
         form = {key: values[0] for key, values in parse_qs(self.rfile.read(size).decode()).items()}
         invoice_id = form.get("invoice_id", "")
+        # 처리한 뒤 보여 줄 화면: 양식을 보낸 화면으로 돌아간다
+        back = next(((kind, form[key]) for kind, key in (("invoice", "invoice_id"), ("request", "request_id"), ("order", "po_id")) if form.get(key)), None)
         try:
             with self.busy:
                 message = self.act(form, invoice_id)
             if message is None:
                 return self.send(layout("없는 주소", "<p>없는 주소입니다.</p>"), 404)
+            if isinstance(message, tuple):  # 새로 만든 송장처럼 다른 화면으로 갈 때
+                message, back = message
         except ValueError as error:
             message = f"처리하지 못했습니다: {error}"
         except Exception as error:  # noqa: BLE001  모델 호출 오류(키, 한도, 연결)를 화면에 보여 준다
             message = f"에이전트 호출에 실패했습니다: {type(error).__name__}: {error}"
-        self.send(page_invoice(invoice_id, message) if invoice_id and self.path in ("/review", "/receipt", "/process") else page_index(message))
+        try:
+            self.send(PAGES[back[0]](back[1], message) if back and self.path not in ("/check-stock", "/process-all", "/source-all") else page_index(message))
+        except ValueError:  # 돌아갈 화면의 번호가 틀렸으면 첫 화면에 안내문만 보여 준다
+            self.send(page_index(message))
 
     def act(self, form, invoice_id):
         """요청을 실행하고 화면에 보여 줄 안내문을 돌려준다. 없는 주소면 None."""
@@ -319,7 +522,9 @@ class Handler(BaseHTTPRequestHandler):
             review(invoice_id, form.get("action"), form.get("note", ""))
             return "담당자 결정을 기록했습니다."
         if self.path == "/receipt":
-            if not (form.get("po_line_id", "").isdigit() and form.get("qty", "").isdigit()):
+            if not form.get("po_line_id", "").isdigit():
+                raise ValueError("입고할 품목이 없습니다")
+            if not form.get("qty", "").isdigit():
                 raise ValueError("입고 수량은 숫자로 적어야 합니다")
             again = add_receipt(int(form["po_line_id"]), form.get("received_date", ""), int(form["qty"]), self.settings)
             return "입고를 등록했습니다. " + (f"보류 중이던 {', '.join(again)}을(를) 다시 처리했습니다." if again else "다시 처리할 보류 송장은 없습니다.")
@@ -327,6 +532,23 @@ class Handler(BaseHTTPRequestHandler):
             # shortcut: 에이전트 호출이 끝날 때까지 화면이 기다린다(건당 10~20초). 건수가 많아지면 백그라운드 작업으로 바꾼다.
             process(invoice_id, self.settings)
             return "송장을 처리했습니다."
+        if self.path == "/source":
+            if not form.get("request_id", "").isdigit():
+                raise ValueError("구매 요청 번호가 없습니다")
+            result = source(int(form["request_id"]))
+            return "발주 에이전트가 발주했습니다." if result["decision"] == "order" else "발주 에이전트가 구매 담당자에게 넘겼습니다."
+        if self.path == "/source-all":
+            todo = [row["id"] for row in tools._rows("SELECT id FROM purchase_requests WHERE status = 'open' ORDER BY id")]
+            results = [source(each)["decision"] for each in todo]
+            return f"구매 요청 {len(todo)}건을 처리했습니다. 발주 {results.count('order')}건, 담당자에게 넘김 {results.count('escalate')}건."
+        if self.path == "/request-review":
+            if not form.get("request_id", "").isdigit():
+                raise ValueError("구매 요청 번호가 없습니다")
+            sourcing.review(int(form["request_id"]), form.get("action"), form.get("supplier_id", ""), form.get("note", ""), date.today().isoformat())
+            return "구매 담당자 결정을 기록했습니다."
+        if self.path == "/register":
+            new = register(form.get("po_id", ""), form.get("invoice_no", ""), form.get("invoice_date", ""), form)
+            return f"송장 {new}을(를) 등록했습니다. 아래 버튼으로 처리하세요.", ("invoice", new)
         if self.path == "/check-stock":
             made = purchasing.create_requests(date.today(), purchasing.load_settings())
             return f"구매 요청 {len(made)}건을 만들었습니다." if made else "모자란 품목이 없습니다."
