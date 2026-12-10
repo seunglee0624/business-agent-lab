@@ -67,6 +67,7 @@ class Run:
         self.m = dict.fromkeys(("stockout_days", "unmet", "orders", "purchase_cost", "invoices", "exception_invoices", "human_touches",
                                 "wrong_decisions", "overpaid", "sourcing_calls", "invoice_calls", "warnings"), 0)
         self.picked, self.wait, self.stock = {}, [], {item: [] for item in sim_data.PLAN}
+        self.events = []      # 발주와 송장 한 건씩의 기록: 화면에서 숫자를 눌렀을 때 보여 준다
 
     def draw(self, *key):
         """방식과 상관없이 같은 (반복, 열쇠)면 같은 값. 두 방식의 차이가 운이 아니라 결정에서 나오게 한다."""
@@ -87,7 +88,7 @@ class Run:
             for request_id in purchasing.create_requests(self.today, self.buying):
                 self.source(request_id)
         self.m["avg_days_to_approve"] = round(mean(self.wait), 2) if self.wait else None
-        return {"metrics": self.m, "picked": self.picked, "stock": self.stock}
+        return {"metrics": self.m, "picked": self.picked, "stock": self.stock, "events": self.events}
 
     def consume(self, offset):
         for item, (usage, *_) in sim_data.PLAN.items():
@@ -103,27 +104,31 @@ class Run:
         day = self.today.isoformat()
         if self.arm == "가장 싼 곳":
             decision, supplier = cheapest_choice(request_id, day)
+            note = ["rule", "", ""]
         elif self.dry:
             self.m["sourcing_calls"] += 1
             decision, supplier = criteria_choice(request_id, day, self.buying)
+            note = ["agent", "시뮬레이션(모델 없음)", ""]
         else:
             self.m["sourcing_calls"] += 1
             result = sourcing.process(request_id, day, self.buying)
             decision, supplier = result["decision"], result["supplier_id"]
             self.m["warnings"] += bool(result.get("warning")) and decision == "order"
+            note = ["agent", result["reason"], result.get("warning", "")]
         if decision == "order" and not (self.arm == "에이전트" and not self.dry):   # 실제 에이전트는 sourcing.process가 이미 발주했다
             sourcing.place_order(request_id, supplier, day)
         if decision != "order":   # 담당자: 계약 단가가 있는 가장 싼 곳에 발주한다
             self.m["human_touches"] += 1
+            note[0] = "human"
             supplier = cheapest_choice(request_id, day)[1]
             if supplier is None:
                 return write("UPDATE purchase_requests SET status = 'cancelled' WHERE id = ?", request_id)
             if sourcing._request(request_id)["status"] == "open":
                 write("UPDATE purchase_requests SET status = 'escalated' WHERE id = ?", request_id)
             sourcing.review(request_id, "order", supplier, "시뮬레이션의 담당자: 가장 싼 공급사에 발주", day)
-        self.ordered(request_id, supplier)
+        self.ordered(request_id, supplier, note)
 
-    def ordered(self, request_id, supplier):
+    def ordered(self, request_id, supplier, note):
         line = tools._rows("""SELECT pl.id, pl.po_id, pl.item_id, pl.qty, pl.unit_price FROM po_lines pl
                               JOIN purchase_requests pr ON pr.po_id = pl.po_id WHERE pr.id = ?""", request_id)[0]
         item = line["item_id"]
@@ -134,6 +139,8 @@ class Run:
         error = ERRORS[int(self.draw("kind", item, nth) * len(ERRORS))] if self.draw("error", item, nth) < self.rates[supplier] else None
         lead = next(days for s, i, days, _ in sim_data.SUPPLIER_ITEMS if (s, i) == (supplier, item))
         late = DELAY[1] if self.draw("late", item, nth) < DELAY[0] else 0
+        self.events.append({"type": "order", "day": self.today.isoformat(), "po": line["po_id"], "item": item, "supplier": supplier, "qty": line["qty"],
+                            "unit_price": line["unit_price"], "by": note[0], "reason": note[1], "warning": note[2], "planted": error, "late": late})
         self.later(self.today + timedelta(days=lead + late), self.deliver, line, supplier, error)
 
     def deliver(self, line, supplier, error):
@@ -163,13 +170,21 @@ class Run:
             agent.record(invoice_id, {"decision": decision, "reason": "시뮬레이션(모델 없음)", "supplier_message": "", "tool_calls": []})
         self.m["exception_invoices"] += decided_by == "agent"
         self.m["wrong_decisions"] += decision != ("ask_supplier" if wrong else "approve")
+        event = {"type": "invoice", "day": self.today.isoformat(), "id": invoice_id, "po": line["po_id"], "item": line["item_id"], "supplier": supplier,
+                 "qty": billed[0], "unit_price": billed[1], "truth": ("dup" if right is None else "price" if billed[1] != right[1] else "over") if wrong else None,
+                 "by": decided_by, "decision": decision, "correct": decision == ("ask_supplier" if wrong else "approve"), "human": False, "wait": None,
+                 "reason": "시뮬레이션(모델 없음)" if self.dry and decided_by == "agent" else result["reason"],
+                 "message": "" if self.dry and decided_by == "agent" else result["supplier_message"]}
+        self.events.append(event)
         if decision in ("escalate", "hold") or (decision == "ask_supplier" and not wrong):   # 담당자가 사실대로 정한다
             self.m["human_touches"] += 1
+            event["human"] = True
             decision = "ask_supplier" if wrong else "approve"
             agent.record(invoice_id, {"decision": "reject" if wrong else "approve", "reason": "시뮬레이션의 담당자", "supplier_message": "", "tool_calls": []}, "human")
         if decision == "approve":
             self.m["overpaid"] += (billed[0] * billed[1] - (right[0] * right[1] if right else 0)) if wrong else 0
             self.wait.append((self.today - first_day).days)
+            event["wait"] = (self.today - first_day).days
         else:   # 공급사가 송장을 거두고, 낼 것이 있으면 정정 송장을 다시 보낸다
             write("UPDATE invoices SET status = 'rejected' WHERE id = ?", invoice_id)
             if right:

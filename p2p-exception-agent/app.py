@@ -169,13 +169,24 @@ button.no{background:#c0392b;color:#fff;border-color:#c0392b}
 :focus-visible{outline:2px solid #fff;outline-offset:2px}
 .msg{background:#1f1f1f;border-left:4px solid #1ed760;border-radius:6px;padding:10px 14px;margin:0 0 16px}
 .empty{color:#b3b3b3;padding:8px 0}
-.key.a0{background:#338ced}.key.a1{background:#e76624}
-.cmp{display:grid;grid-template-columns:8em 1fr;gap:4px 10px;align-items:center;font-size:.85rem;color:#b3b3b3} .cmp i{display:inline-block;height:12px;border-radius:0 4px 4px 0;margin-right:8px;vertical-align:-1px}
-.charts{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:12px} .charts figure{margin:0;background:#181818;border-radius:8px;padding:12px 14px}
-.charts figcaption{font-size:.85rem;font-weight:600} .charts svg{width:100%;height:auto;display:block} .charts text{fill:#b3b3b3;font-size:10px}
-.charts rect{fill:transparent} .charts rect:hover{fill:#ffffff14}
-details>summary{cursor:pointer;margin:36px 0 10px;font-weight:700;font-size:1.1rem}
-@media(max-width:820px){nav{position:static;width:auto;padding:12px}nav a{display:inline-block}main{margin-left:0;padding:20px 16px 60px}}
+.key.a0{background:#338ced}.key.a1{background:#e76624} .card small{font-weight:400} .card small .key{margin-left:0} .pair{white-space:nowrap;margin-right:8px}
+.cards.wide{grid-template-columns:repeat(auto-fill,minmax(180px,1fr));margin:12px 0 6px}
+.tabs{display:flex;gap:8px;flex-wrap:wrap;margin:0} .tabs a,.tabs span{padding:6px 16px;border-radius:500px;background:#2a2a2a;text-decoration:none;font-weight:600;font-size:.88rem}
+.tabs span{color:#7c7c7c} .tabs a[aria-current]{background:#fff;color:#000}
+.dash{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px;align-items:start} .dash figure{margin:0 0 12px;background:#181818;border-radius:8px;padding:12px 14px}
+figcaption{font-size:.9rem;font-weight:700;margin-bottom:6px} figcaption small{font-weight:400;color:#b3b3b3;margin-left:6px}
+.cmp{display:grid;grid-template-columns:6em 1fr;gap:3px 10px;align-items:center;font-size:.85rem;color:#b3b3b3} .cmp span{white-space:nowrap} .cmp small{color:#8a8a8a}
+.cmp i,td.cmpcell i{display:inline-block;height:12px;border-radius:0 4px 4px 0;margin-right:8px;vertical-align:-1px}
+.cmp .grp{grid-column:1/-1;font-weight:600;margin-top:6px} .cmp .grp.on{color:#fff} .cmp .grp.on::after{content:" ← 지금 보는 조건";color:#1ed760;font-weight:400}
+.dash table{font-size:.82rem} .dash th,.dash td{padding:4px 8px;white-space:nowrap} td.cmpcell{width:26%}
+.charts{display:grid;grid-template-columns:1fr 1fr;gap:4px 12px} .charts figure{margin:0;padding:0} .charts figcaption{font-size:.8rem;font-weight:600;margin:0}
+.charts svg{width:100%;height:auto;display:block} .charts text{fill:#b3b3b3;font-size:10px} .charts rect{fill:transparent} .charts rect:hover{fill:#ffffff14}
+main details table{margin-top:10px}
+a.card{text-decoration:none;display:block} a.card:hover{background:#232323;color:#b3b3b3} a.card.on{outline:2px solid #1ed760}
+#detail{margin:12px 0;scroll-margin-top:12px} #detail h2{margin:0 0 4px} #detail h2 small{font-size:.8rem;font-weight:400;color:#b3b3b3;margin-left:8px}
+#detail table{background:#121212;font-size:.82rem} #detail details>summary{margin:0;font-size:.85rem;font-weight:600} #detail>details>summary{margin-top:14px}
+#detail td:not(.wrap),#detail th{white-space:nowrap} td.wrap{white-space:normal} #detail tr:has(+tr.more) td{border-bottom:0;padding-bottom:2px} tr.more td{padding-top:0} td small{color:#b3b3b3}
+@media(max-width:820px){.dash{grid-template-columns:1fr}nav{position:static;width:auto;padding:12px}nav a{display:inline-block}main{margin-left:0;padding:20px 16px 60px}}
 """
 
 MENU = [("/", "현황"), ("/#stock", "1. 재고와 구매 요청"), ("/#orders", "2. 발주서와 입고"), ("/#invoices", "3. 송장"),
@@ -506,55 +517,157 @@ def stock_chart(name, unit, safety, series):
 SIM_ARMS = ("에이전트", "가장 싼 곳")
 
 
-def page_simulation():
+SIM_TILES = [("exception_invoices", "예외 송장", "건", 1, True), ("purchase_cost", "구매 금액", "원", 0, True),
+             ("avg_days_to_approve", "승인까지 평균 일수", "일", 1, False), ("stockout_days", "재고가 바닥난 품목·일", "", 1, False)]
+
+
+def sim_bar(value, longest, color, text):
+    return f'<span><i style="width:{value / (longest or 1) * 62:.1f}%;background:{color}"></i>{text}</span>'
+
+
+SIM_TRUTH = {"price": "단가를 5% 높게 청구", "over": "덜 납품하고 발주 수량대로 청구", "dup": "같은 청구를 한 번 더 보냄", None: "오류 없음"}
+SIM_PICK = {"exception_invoices": ("에이전트가 조사한 송장", lambda e: e["by"] == "agent"),
+            "wrong_decisions": ("정답과 다르게 결정했거나 담당자에게 넘어간 송장", lambda e: not e["correct"] or e["human"]),
+            "avg_days_to_approve": ("첫 송장이 온 날보다 늦게 승인된 송장", lambda e: (e["wait"] or 0) > 0)}
+
+
+def sim_detail(key, label, data, scenario, mine):
+    """숫자 타일을 눌렀을 때: 회차별 값과, 그 숫자를 이루는 발주·송장 한 건씩."""
+    supplier = {row[0]: row[1] for row in sim_data.SUPPLIERS}
+    item = {row[0]: row[2] for row in sim_data.ITEMS}
+    arm_key = {arm: f'<span class="key a{i}"></span>{arm}' for i, arm in enumerate(SIM_ARMS)}
+    repeats = sorted({r["repeat"] for arm in SIM_ARMS for r in mine[scenario, arm]})
+    value = lambda arm, n: next((r["metrics"].get(key) for r in mine[scenario, arm] if r["repeat"] == n), None)
+    show = lambda v: "-" if v is None else f"{v:,}"
+    out = (f'<h3>회차별 값</h3><table><tr><th>회차</th>' + "".join(f'<th class="n">{arm}</th>' for arm in SIM_ARMS) + "</tr>"
+           + "".join(f"<tr><td>{n}회차</td>" + "".join(f'<td class="n">{show(value(arm, n))}</td>' for arm in SIM_ARMS) + "</tr>" for n in repeats) + "</table>")
+    rows = [(arm, r["repeat"], e) for arm in SIM_ARMS for r in mine[scenario, arm] for e in r.get("events", [])]
+    if key == "stockout_days":   # 저장된 일별 재고에서 바로 읽는다
+        hits = [(arm, r["repeat"], item.get(i, i), day + 1) for arm in SIM_ARMS for r in mine[scenario, arm] for i, line in r["stock"].items() for day, v in enumerate(line) if v == 0]
+        return out + "<h3>재고가 0이 된 날</h3>" + ("<table><tr><th>방식</th><th>회차</th><th>품목</th><th>날</th></tr>"
+                + "".join(f"<tr><td>{arm_key[arm]}</td><td>{n}회차</td><td>{escape(i)}</td><td>{day}일차</td></tr>" for arm, n, i, day in hits) + "</table>"
+                if hits else '<p class="empty">없습니다.</p>')
+    if not rows:
+        return out + '<p class="empty">이 결과 파일에는 발주와 송장 한 건씩의 기록이 없습니다.</p>'
+    if key == "purchase_cost":
+        total = {}
+        for arm, _, e in rows:
+            if e["type"] == "order":
+                count, amount = total.get((e["item"], e["supplier"], e["unit_price"], arm), (0, 0))
+                total[e["item"], e["supplier"], e["unit_price"], arm] = (count + 1, amount + e["qty"] * e["unit_price"])
+        out += (f'<h3>품목과 공급사별 발주 ({len(repeats)}회 합계)</h3><table><tr><th>품목</th><th>방식</th><th>공급사</th><th class="n">단가</th><th class="n">발주</th><th class="n">금액</th></tr>'
+                + "".join(f'<tr><td>{escape(item.get(i, i))}</td><td>{arm_key[arm]}</td><td>{escape(supplier.get(sup, sup))}</td><td class="n">{won(price)}</td><td class="n">{count}건</td><td class="n">{won(amount)}</td></tr>'
+                          for (i, sup, price, arm), (count, amount) in sorted(total.items(), key=lambda pair: (pair[0][0], SIM_ARMS.index(pair[0][3])))) + "</table>")
+        orders = [(n, e) for arm, n, e in rows if e["type"] == "order" and arm == SIM_ARMS[0]]
+        warned = sum(bool(e["warning"]) for _, e in orders)
+        return out + (f"<details><summary>에이전트 방식의 발주 한 건씩 ({len(orders)}건, 경고 {warned}건)</summary><table><tr><th>회차</th><th>날짜</th><th>품목</th><th>공급사</th><th>결정</th><th>근거와 경고</th></tr>"
+                      + "".join(f'<tr><td>{n}회차</td><td>{e["day"]}</td><td>{escape(item.get(e["item"], e["item"]))}</td><td>{escape(supplier.get(e["supplier"], e["supplier"]))}</td><td>{WHO[e["by"]]}</td>'
+                                f'<td class="reason wrap">{escape(e["reason"])}{"<br><b>경고:</b> " + escape(e["warning"]) if e["warning"] else ""}</td></tr>' for n, e in orders) + "</table></details>")
+    title, keep = SIM_PICK[key]
+    picked = [(arm, n, e) for arm, n, e in rows if e["type"] == "invoice" and keep(e)]
+    out += f"<h3>{title} ({len(picked)}건)</h3>"
+    if not picked:
+        return out + '<p class="empty">없습니다.</p>'
+    out += "<table><tr><th>방식</th><th>회차</th><th>날짜</th><th>공급사</th><th>품목</th><th>심어 둔 오류</th><th>결정</th></tr>"
+    for arm, n, e in picked:
+        who = WHO[e["by"]] + (" → 담당자" if e["human"] else "") + ("" if e["correct"] else " · 정답과 다름") + (f' · {e["wait"]}일 뒤 승인' if e["wait"] else "")
+        text = escape(e["reason"]) + (f'<br><b>공급사 문의 초안:</b> {escape(e["message"])}' if e["message"] else "")
+        out += (f'<tr><td>{arm_key[arm]}</td><td>{n}회차</td><td>{e["day"]}</td><td>{escape(supplier.get(e["supplier"], e["supplier"]))}</td><td>{escape(item.get(e["item"], e["item"]))}</td>'
+                f'<td>{SIM_TRUTH[e["truth"]]}</td><td>{tag(e["decision"])} <small>{who}</small></td></tr>'
+                f'<tr class="more"><td class="wrap" colspan="7"><details><summary>근거 보기</summary><div class="reason">{text}</div></details></td></tr>')
+    return out + "</table>"
+
+
+def page_simulation(chosen=0, detail=None):
     path = sim_file()
     if path is None:
         return layout("시뮬레이션", '<h1>시뮬레이션</h1><p class="empty">저장된 결과가 없습니다. <code>.venv/bin/python simulate.py --dry</code>로 만들 수 있습니다.</p>')
     data = json.loads(path.read_text(encoding="utf-8"))
     runs, total = data["runs"], len(data["scenarios"]) * len(SIM_ARMS) * data["repeats"]
-    kind = "모델 없이 돌린 값(에이전트 자리에 확정 기준을 코드로 넣음)" if data["dry"] else f"실제 에이전트({escape(data['model'])})로 돌린 값"
+    kind = "모델 없이 돌린 값" if data["dry"] else f"실제 에이전트({escape(data['model'])})"
     name = {supplier[0]: supplier[1] for supplier in sim_data.SUPPLIERS}
     legend = "".join(f'<span class="key a{i}"></span>{arm}' for i, arm in enumerate(SIM_ARMS))
-    body = (f'<h1>시뮬레이션</h1><p class="sub">발주를 에이전트에게 맡기면, 가장 싼 곳에 발주하는 규칙과 비교해 {data["days"]}일 뒤 결과가 어떻게 달라지는가</p>'
-            f'<div class="box"><b>가정 위의 시뮬레이션입니다. 실제 회사의 전망이 아닙니다.</b><br>공급사 오류율, 하루 사용량, 납품 지연은 모두 정해 둔 가정값이고, '
-            f'공급사와 담당자는 시뮬레이터가 대신합니다. 이 화면은 저장된 결과를 보여 줄 뿐 다시 돌리지 않습니다.<br>'
-            f'<span class="sub">{kind} · 실행 {len(runs)}/{total} · 조건마다 {data["repeats"]}회 · 시작 {data["start"]} · 난수 씨앗 {data["seed"]} · {escape(path.name)}</span></div>')
-    for scenario, rates in data["scenarios"].items():
-        mine = {arm: sorted((r for r in runs if (r["scenario"], r["arm"]) == (scenario, arm)), key=lambda r: r["repeat"]) for arm in SIM_ARMS}
-        body += (f'<h2>{escape(scenario)}</h2><p class="sub">가정한 공급사 오류율: ' + ", ".join(f"{escape(name.get(s, s))} {rate:.0%}" for s, rate in rates.items()) + "</p>")
-        if not all(mine.values()):
-            body += '<p class="empty">아직 결과가 없습니다.</p>'
+    mine = {(scenario, arm): sorted((r for r in runs if (r["scenario"], r["arm"]) == (scenario, arm)), key=lambda r: r["repeat"])
+            for scenario in data["scenarios"] for arm in SIM_ARMS}
+    names = list(data["scenarios"])
+    done = [scenario for scenario in names if all(mine[scenario, arm] for arm in SIM_ARMS)]   # 두 방식이 모두 있는 조건만 비교한다
+
+    def cell(scenario, arm, key):
+        values = [r["metrics"][key] for r in mine[scenario, arm] if r["metrics"].get(key) is not None]
+        return (mean(values), pstdev(values)) if values else None
+
+    body = (f'<h1>시뮬레이션</h1><p class="msg"><b>가정 위의 시뮬레이션입니다. 실제 회사의 전망이 아닙니다.</b> 공급사 오류율, 사용량, 납품 지연은 정해 둔 가정값이고 '
+            f'공급사와 담당자는 시뮬레이터가 대신합니다. 저장된 결과만 보여 줍니다.<br>'
+            f'<span class="sub">발주를 에이전트에게 맡길 때와 가장 싼 곳에 발주할 때의 {data["days"]}일 뒤 비교 · {kind} · 실행 {len(runs)}/{total} · 조건마다 {data["repeats"]}회 · {escape(path.name)}</span></p>')
+    if not done:
+        return layout("시뮬레이션", body + '<p class="empty">두 방식이 모두 끝난 조건이 아직 없습니다.</p>')
+    scenario = names[chosen] if 0 <= chosen < len(names) and names[chosen] in done else done[0]
+    rates = data["scenarios"][scenario]
+    body += ('<p class="tabs" role="navigation" aria-label="조건">'
+             + "".join(f'<a href="/simulation?c={i}"{" aria-current=page" if each == scenario else ""}>{escape(each)}</a>' if each in done
+                       else f"<span>{escape(each)} (결과 없음)</span>" for i, each in enumerate(names)) + "</p>")
+
+    # 숫자 타일: 가장 싼 곳과 비교한 에이전트 방식의 차이. 차이가 표준편차보다 작으면 차이로 적지 않는다.
+    tiles, link = "", lambda key: f'/simulation?c={names.index(scenario)}&amp;d={key}#detail'
+    for key, label, unit, digits, percent in SIM_TILES:
+        ours, theirs = (cell(scenario, arm, key) for arm in SIM_ARMS)
+        if not (ours and theirs):
             continue
+        gap = ours[0] - theirs[0]
+        if gap == 0:
+            head = "같음"
+        elif abs(gap) <= max(ours[1], theirs[1]):
+            head = "차이 없음"
+        else:
+            head = f"{gap / theirs[0] * 100:+.{0 if abs(gap / theirs[0]) >= .1 else 2}f}%" if percent and theirs[0] else f"{gap:+,.{digits}f}{unit}"
+        note = " (편차 안)" if head == "차이 없음" else ""
+        tiles += (f'<a class="card{" on" if key == detail else ""}" href="{link(key)}"><b>{head}</b>{label}{note}<br><small><span class="pair"><span class="key a0"></span>{ours[0]:,.{digits}f}{unit}</span> '
+                  f'<span class="pair"><span class="key a1"></span>{theirs[0]:,.{digits}f}{unit}</span></small></a>')
+    here = [r for arm in SIM_ARMS for r in mine[scenario, arm]]
+    calls = sum(r["metrics"]["sourcing_calls"] + r["metrics"]["invoice_calls"] for r in here)
+    tiles += (f'<a class="card{" on" if detail == "wrong_decisions" else ""}" href="{link("wrong_decisions")}"><b>{sum(r["metrics"]["wrong_decisions"] for r in here)}</b>틀린 송장 결정<br>'
+              f"<small>에이전트 호출 {calls:,}회 중</small></a>")
+    body += f'<div class="cards wide">{tiles}</div><p class="legend">{legend} · 큰 글씨는 가장 싼 곳 대비 에이전트 방식의 차이, {data["repeats"]}회 평균 · 칸을 누르면 자세한 내용이 나옵니다</p>'
 
-        def cell(arm, key):
-            values = [r["metrics"][key] for r in mine[arm] if r["metrics"].get(key) is not None]
-            return (mean(values), pstdev(values)) if values else None
-
-        cells = {arm: cell(arm, "exception_invoices") for arm in SIM_ARMS}
-        longest = max(c[0] for c in cells.values()) or 1
-        body += (f'<h3>예외 송장 수 (가정 위의 값, {data["repeats"]}회 평균)</h3><p class="legend">{legend}</p><div class="cmp">'
-                 + "".join(f'<span>{arm}</span><span><i style="width:{cells[arm][0] / longest * 70:.1f}%;background:{color}"></i>{cells[arm][0]:.1f}건</span>' for arm, color in zip(SIM_ARMS, SIM_COLORS))
-                 + "</div><h3>지표 (평균 ± 표준편차)</h3><table><tr><th>지표</th>" + "".join(f'<th class="n">{arm}</th>' for arm in SIM_ARMS) + "</tr>")
-        for key, label in SIM_ROWS:
-            shown = [cell(arm, key) for arm in SIM_ARMS]
-            body += f"<tr><td>{label}</td>" + "".join(f'<td class="n">{(f"{c[0]:,.0f} ± {c[1]:,.0f}" if c[0] >= 1000 else f"{c[0]:,.1f} ± {c[1]:,.1f}") if c else "-"}</td>' for c in shown) + "</tr>"
-        body += "<tr><td>발주처</td>"
-        for arm in SIM_ARMS:
-            picked = {}
-            for r in mine[arm]:
-                for supplier, n in r["picked"].items():
-                    picked[supplier] = picked.get(supplier, 0) + n
-            body += "<td>" + ", ".join(f"{escape(name.get(s, s))} {n}" for s, n in sorted(picked.items())) + "</td>"
-        body += "</tr></table>"
-        # 평균을 내면 톱니 모양과 재고 바닥이 뭉개지므로, 두 방식에 같은 회차 하나를 그린다.
-        both = sorted({r["repeat"] for r in mine[SIM_ARMS[0]]} & {r["repeat"] for r in mine[SIM_ARMS[1]]})
-        if both:
-            pair = [next(r for r in mine[arm] if r["repeat"] == both[0])["stock"] for arm in SIM_ARMS]
-            body += (f'<h3>일별 재고 (가정 위의 값, {both[0]}회차 한 번의 실행, 점선은 안전 재고)</h3><p class="legend">{legend}</p><div class="charts">'
-                     + "".join(stock_chart(item[2], item[3], data["plan"][item[0]][2], [line[item[0]] for line in pair]) for item in sim_data.ITEMS if item[0] in pair[0])
-                     + "</div>")
-    return layout("시뮬레이션", body)
-
+    labels = {**{key: label for key, label, *_ in SIM_TILES}, "wrong_decisions": "틀린 송장 결정"}
+    if detail in labels:
+        body += (f'<section id="detail" class="box"><h2>{labels[detail]} 자세히 <small>{escape(scenario)} · 가정 위의 값 · <a href="/simulation?c={names.index(scenario)}">닫기</a></small></h2>'
+                 f"{sim_detail(detail, labels[detail], data, scenario, mine)}</section>")
+    # 왼쪽: 조건 셋의 예외 송장, 고른 조건의 발주처. 오른쪽: 고른 조건의 품목별 재고.
+    cells = {(each, arm): cell(each, arm, "exception_invoices") for each in done for arm in SIM_ARMS}
+    longest = max((c[0] for c in cells.values() if c), default=0)
+    rows = ""
+    for each in done:
+        rows += f'<div class="grp{" on" if each == scenario else ""}">{escape(each)}</div>'
+        for arm, color in zip(SIM_ARMS, SIM_COLORS):
+            c = cells[each, arm]
+            rows += f"<span>{arm}</span>" + (sim_bar(c[0], longest, color, f"{c[0]:.1f}건 <small>± {c[1]:.1f}</small>") if c else "<span>-</span>")
+    picked = {arm: {} for arm in SIM_ARMS}
+    for arm in SIM_ARMS:
+        for r in mine[scenario, arm]:
+            for supplier, n in r["picked"].items():
+                picked[arm][supplier] = picked[arm].get(supplier, 0) + n
+    most = max((n for arm in SIM_ARMS for n in picked[arm].values()), default=1)
+    table = "<table><tr><th>공급사</th><th>가정한 오류율</th>" + "".join(f"<th>{arm}</th>" for arm in SIM_ARMS) + "</tr>"
+    for supplier, rate in sorted(rates.items(), key=lambda pair: -pair[1]):
+        table += (f'<tr><td>{escape(name.get(supplier, supplier))}</td><td class="cmpcell">{sim_bar(rate, max(rates.values()), "#8a8a8a", f"{rate:.0%}")}</td>'
+                  + "".join(f'<td class="cmpcell">{sim_bar(picked[arm].get(supplier, 0), most, color, f"{picked[arm].get(supplier, 0)}건")}</td>' for arm, color in zip(SIM_ARMS, SIM_COLORS)) + "</tr>")
+    left = (f'<figure><figcaption>예외 송장, 조건 셋 비교 <small>가정 위의 값 · 평균 ± 표준편차</small></figcaption><div class="cmp">{rows}</div></figure>'
+            f'<figure><figcaption>어느 공급사에 발주했나 <small>{escape(scenario)} · 가정 위의 값 · {len(mine[scenario, SIM_ARMS[0]])}회 합계</small></figcaption>{table}</table></figure>')
+    # 평균을 내면 톱니 모양과 재고 바닥이 뭉개지므로, 두 방식에 같은 회차 하나를 그린다.
+    both = sorted({r["repeat"] for r in mine[scenario, SIM_ARMS[0]]} & {r["repeat"] for r in mine[scenario, SIM_ARMS[1]]})
+    right = ""
+    if both:
+        pair = [next(r for r in mine[scenario, arm] if r["repeat"] == both[0])["stock"] for arm in SIM_ARMS]
+        right = (f'<figure><figcaption>일별 재고 <small>{escape(scenario)} · 가정 위의 값 · {both[0]}회차 한 번의 실행 · 점선은 안전 재고</small></figcaption><div class="charts">'
+                 + "".join(stock_chart(item[2], item[3], data["plan"][item[0]][2], [line[item[0]] for line in pair]) for item in sim_data.ITEMS if item[0] in pair[0])
+                 + "</div></figure>")
+    body += f'<div class="dash"><div>{left}</div><div>{right}</div></div>'
+    body += f"<details><summary>모든 지표 표 ({escape(scenario)})</summary><table><tr><th>지표 (평균 ± 표준편차)</th>" + "".join(f'<th class="n">{arm}</th>' for arm in SIM_ARMS) + "</tr>"
+    for key, label in SIM_ROWS:
+        shown = [cell(scenario, arm, key) for arm in SIM_ARMS]
+        body += f"<tr><td>{label}</td>" + "".join(f'<td class="n">{(f"{c[0]:,.0f} ± {c[1]:,.0f}" if c[0] >= 1000 else f"{c[0]:,.1f} ± {c[1]:,.1f}") if c else "-"}</td>' for c in shown) + "</tr>"
+    return layout("시뮬레이션", body + "</table></details>")
 
 PAGES = {"invoice": page_invoice, "request": page_request, "order": page_order}
 
@@ -578,8 +691,8 @@ class Handler(BaseHTTPRequestHandler):
             found = re.fullmatch(r"/(invoice|request|order)/([\w-]+)", self.path)
             if self.path == "/":
                 self.send(page_index())
-            elif self.path == "/simulation":
-                self.send(page_simulation())
+            elif sim := re.fullmatch(r"/simulation(\?c=(\d)(&d=(\w+))?)?", self.path):
+                self.send(page_simulation(int(sim.group(2) or 0), sim.group(4)))
             elif found:
                 self.send(PAGES[found.group(1)](found.group(2)))
             else:

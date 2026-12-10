@@ -105,12 +105,25 @@ results = app.SIM_DIR                                   # 시뮬레이션 화면
 with tempfile.TemporaryDirectory() as folder:
     app.SIM_DIR = Path(folder)
     assert "저장된 결과가 없습니다" in app.page_simulation()
-    metrics = {"exception_invoices": 2, "purchase_cost": 1000, "avg_days_to_approve": None}
+    metrics = {"exception_invoices": 2, "purchase_cost": 1000, "avg_days_to_approve": None, "sourcing_calls": 3, "invoice_calls": 2, "wrong_decisions": 0, "stockout_days": 1}
     one = lambda arm: {"scenario": "기본", "arm": arm, "repeat": 1, "metrics": metrics, "picked": {"S01": 3}, "stock": {"I01": [5, 0, 7]}}
     (app.SIM_DIR / "sim-dry-1.json").write_text(json.dumps({
         "dry": True, "seed": 1, "start": "2026-12-01", "days": 3, "repeats": 3, "model": None, "scenarios": {"기본": {"S01": 0.1}, "다른 조건": {"S01": 0.2}},
         "plan": {"I01": [1, 5, 4, 2]}, "runs": [one("에이전트"), one("가장 싼 곳")]}), encoding="utf-8")
     page = app.page_simulation()
-    assert "실행 2/12" in page and "모델 없이" in page and "아직 결과가 없습니다" in page and "<polyline" in page and "대성정밀 3" in page
+    assert "한 건씩의 기록이 없습니다" in app.page_simulation(0, "exception_invoices")
+    assert "<td>2일차</td>" in app.page_simulation(0, "stockout_days") and 'id="detail"' not in app.page_simulation(0, "없는것")
+    assert "실행 2/12" in page and "모델 없이" in page and "다른 조건 (결과 없음)" in page and "<polyline" in page and "3건" in page and "같음" in page and page == app.page_simulation(1)
+app.SIM_DIR = results
+
+import simulate                                         # 실제 시뮬레이터가 남긴 기록으로 자세히 보기 화면을 만든다
+runs = [{"scenario": "기본", "arm": arm, "repeat": 1, **simulate.play("기본", arm, 1, True, days=14)} for arm in simulate.ARMS]
+with tempfile.TemporaryDirectory() as folder:
+    app.SIM_DIR = Path(folder)
+    (app.SIM_DIR / "sim-dry-2.json").write_text(json.dumps({"dry": True, "seed": 1, "start": "2026-12-01", "days": 14, "repeats": 1, "model": None,
+        "scenarios": {"기본": simulate.SCENARIOS["기본"]}, "plan": simulate.sim_data.PLAN, "runs": runs}, ensure_ascii=False), encoding="utf-8")
+    assert "에이전트가 조사한 송장" in app.page_simulation(0, "exception_invoices") and "발주 한 건씩" in app.page_simulation(0, "purchase_cost")
+    for key in ("wrong_decisions", "avg_days_to_approve", "stockout_days"):
+        assert 'id="detail"' in app.page_simulation(0, key)
 app.SIM_DIR = results
 print("ok")
