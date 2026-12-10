@@ -13,6 +13,8 @@ import sys
 import threading
 from contextlib import closing
 from datetime import date
+from pathlib import Path
+from statistics import mean, pstdev
 from html import escape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs
@@ -21,6 +23,7 @@ import agent
 import purchasing
 import rules
 import run
+import sim_data
 import sourcing
 import tools
 
@@ -166,12 +169,17 @@ button.no{background:#c0392b;color:#fff;border-color:#c0392b}
 :focus-visible{outline:2px solid #fff;outline-offset:2px}
 .msg{background:#1f1f1f;border-left:4px solid #1ed760;border-radius:6px;padding:10px 14px;margin:0 0 16px}
 .empty{color:#b3b3b3;padding:8px 0}
+.key.a0{background:#338ced}.key.a1{background:#e76624}
+.cmp{display:grid;grid-template-columns:8em 1fr;gap:4px 10px;align-items:center;font-size:.85rem;color:#b3b3b3} .cmp i{display:inline-block;height:12px;border-radius:0 4px 4px 0;margin-right:8px;vertical-align:-1px}
+.charts{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:12px} .charts figure{margin:0;background:#181818;border-radius:8px;padding:12px 14px}
+.charts figcaption{font-size:.85rem;font-weight:600} .charts svg{width:100%;height:auto;display:block} .charts text{fill:#b3b3b3;font-size:10px}
+.charts rect{fill:transparent} .charts rect:hover{fill:#ffffff14}
 details>summary{cursor:pointer;margin:36px 0 10px;font-weight:700;font-size:1.1rem}
 @media(max-width:820px){nav{position:static;width:auto;padding:12px}nav a{display:inline-block}main{margin-left:0;padding:20px 16px 60px}}
 """
 
 MENU = [("/", "현황"), ("/#stock", "1. 재고와 구매 요청"), ("/#orders", "2. 발주서와 입고"), ("/#invoices", "3. 송장"),
-        ("/#pay", "4. 지급 예정"), ("/#suppliers", "5. 공급사별 예외 현황")]
+        ("/#pay", "4. 지급 예정"), ("/#suppliers", "5. 공급사별 예외 현황"), ("/simulation", "시뮬레이션")]
 
 
 def tag(state):
@@ -464,6 +472,90 @@ def page_invoice(invoice_id, message=""):
     return layout(invoice_id, body, message)
 
 
+SIM_DIR = Path(__file__).resolve().parent / "sim_results"
+SIM_ROWS = [("stockout_days", "재고가 바닥난 품목·일"), ("purchase_cost", "구매 금액(원)"), ("orders", "발주 건수"), ("invoices", "송장"), ("exception_invoices", "예외 송장"),
+            ("human_touches", "사람 손이 간 횟수"), ("avg_days_to_approve", "승인까지 평균 일수"), ("wrong_decisions", "틀린 송장 결정"), ("overpaid", "잘못 승인한 금액(원)"),
+            ("warnings", "발주하며 담당자에게 경고를 남긴 횟수"), ("sourcing_calls", "발주 에이전트 호출"), ("invoice_calls", "조사 에이전트 호출")]
+SIM_COLORS = ("#338ced", "#e76624")  # 두 발주 방식. 어두운 바탕에서 색각 이상 구분을 검사한 값이다.
+
+
+def sim_file():
+    """가장 최근 결과. 실제 에이전트로 돌린 것이 있으면 그것을, 없으면 모델 없이 돌린 것을 고른다."""
+    files = sorted(SIM_DIR.glob("sim-*.json"))
+    real = [f for f in files if not f.name.startswith("sim-dry-")]
+    return (real or files or [None])[-1]
+
+
+def stock_chart(name, unit, safety, series):
+    """품목 하나의 재고 선. series는 발주 방식 순서대로의 일별 재고."""
+    width, height, left, top = 300, 120, 34, 8
+    days, top_value = len(series[0]), max(max(max(line) for line in series), safety) or 1
+    x = lambda d: left + d * (width - left - 4) / max(days - 1, 1)
+    y = lambda v: top + (height - top - 16) * (1 - v / top_value)
+    lines = "".join(f'<polyline fill="none" stroke="{color}" stroke-width="2" stroke-linejoin="round" points="{" ".join(f"{x(d):.1f},{y(v):.1f}" for d, v in enumerate(line))}"/>'
+                    for color, line in zip(SIM_COLORS, series))
+    hover = "".join(f'<rect x="{x(d - .5):.1f}" y="{top}" width="{x(1) - x(0):.1f}" height="{height - top - 16}"><title>{d + 1}일차: '
+                    + ", ".join(f"{arm} {line[d]:,}" for arm, line in zip(SIM_ARMS, series)) + f" {escape(unit)}</title></rect>" for d in range(days))
+    return (f'<figure><figcaption>{escape(name)}</figcaption><svg viewBox="0 0 {width} {height}" role="img" aria-label="{escape(name)} 일별 재고">'
+            f'<line x1="{left}" x2="{width - 4}" y1="{y(0):.1f}" y2="{y(0):.1f}" stroke="#535353"/>'
+            f'<line x1="{left}" x2="{width - 4}" y1="{y(safety):.1f}" y2="{y(safety):.1f}" stroke="#fff" stroke-dasharray="3 3" opacity=".6"/>'
+            f'<text x="{left - 4}" y="{y(safety) + 3:.1f}" text-anchor="end">{safety:,}</text><text x="{left - 4}" y="{y(0) + 3:.1f}" text-anchor="end">0</text>'
+            f'<text x="{left}" y="{height - 2}">1일</text><text x="{width - 4}" y="{height - 2}" text-anchor="end">{days}일</text>{lines}{hover}</svg></figure>')
+
+
+SIM_ARMS = ("에이전트", "가장 싼 곳")
+
+
+def page_simulation():
+    path = sim_file()
+    if path is None:
+        return layout("시뮬레이션", '<h1>시뮬레이션</h1><p class="empty">저장된 결과가 없습니다. <code>.venv/bin/python simulate.py --dry</code>로 만들 수 있습니다.</p>')
+    data = json.loads(path.read_text(encoding="utf-8"))
+    runs, total = data["runs"], len(data["scenarios"]) * len(SIM_ARMS) * data["repeats"]
+    kind = "모델 없이 돌린 값(에이전트 자리에 확정 기준을 코드로 넣음)" if data["dry"] else f"실제 에이전트({escape(data['model'])})로 돌린 값"
+    name = {supplier[0]: supplier[1] for supplier in sim_data.SUPPLIERS}
+    legend = "".join(f'<span class="key a{i}"></span>{arm}' for i, arm in enumerate(SIM_ARMS))
+    body = (f'<h1>시뮬레이션</h1><p class="sub">발주를 에이전트에게 맡기면, 가장 싼 곳에 발주하는 규칙과 비교해 {data["days"]}일 뒤 결과가 어떻게 달라지는가</p>'
+            f'<div class="box"><b>가정 위의 시뮬레이션입니다. 실제 회사의 전망이 아닙니다.</b><br>공급사 오류율, 하루 사용량, 납품 지연은 모두 정해 둔 가정값이고, '
+            f'공급사와 담당자는 시뮬레이터가 대신합니다. 이 화면은 저장된 결과를 보여 줄 뿐 다시 돌리지 않습니다.<br>'
+            f'<span class="sub">{kind} · 실행 {len(runs)}/{total} · 조건마다 {data["repeats"]}회 · 시작 {data["start"]} · 난수 씨앗 {data["seed"]} · {escape(path.name)}</span></div>')
+    for scenario, rates in data["scenarios"].items():
+        mine = {arm: sorted((r for r in runs if (r["scenario"], r["arm"]) == (scenario, arm)), key=lambda r: r["repeat"]) for arm in SIM_ARMS}
+        body += (f'<h2>{escape(scenario)}</h2><p class="sub">가정한 공급사 오류율: ' + ", ".join(f"{escape(name.get(s, s))} {rate:.0%}" for s, rate in rates.items()) + "</p>")
+        if not all(mine.values()):
+            body += '<p class="empty">아직 결과가 없습니다.</p>'
+            continue
+
+        def cell(arm, key):
+            values = [r["metrics"][key] for r in mine[arm] if r["metrics"].get(key) is not None]
+            return (mean(values), pstdev(values)) if values else None
+
+        cells = {arm: cell(arm, "exception_invoices") for arm in SIM_ARMS}
+        longest = max(c[0] for c in cells.values()) or 1
+        body += (f'<h3>예외 송장 수 (가정 위의 값, {data["repeats"]}회 평균)</h3><p class="legend">{legend}</p><div class="cmp">'
+                 + "".join(f'<span>{arm}</span><span><i style="width:{cells[arm][0] / longest * 70:.1f}%;background:{color}"></i>{cells[arm][0]:.1f}건</span>' for arm, color in zip(SIM_ARMS, SIM_COLORS))
+                 + "</div><h3>지표 (평균 ± 표준편차)</h3><table><tr><th>지표</th>" + "".join(f'<th class="n">{arm}</th>' for arm in SIM_ARMS) + "</tr>")
+        for key, label in SIM_ROWS:
+            shown = [cell(arm, key) for arm in SIM_ARMS]
+            body += f"<tr><td>{label}</td>" + "".join(f'<td class="n">{(f"{c[0]:,.0f} ± {c[1]:,.0f}" if c[0] >= 1000 else f"{c[0]:,.1f} ± {c[1]:,.1f}") if c else "-"}</td>' for c in shown) + "</tr>"
+        body += "<tr><td>발주처</td>"
+        for arm in SIM_ARMS:
+            picked = {}
+            for r in mine[arm]:
+                for supplier, n in r["picked"].items():
+                    picked[supplier] = picked.get(supplier, 0) + n
+            body += "<td>" + ", ".join(f"{escape(name.get(s, s))} {n}" for s, n in sorted(picked.items())) + "</td>"
+        body += "</tr></table>"
+        # 평균을 내면 톱니 모양과 재고 바닥이 뭉개지므로, 두 방식에 같은 회차 하나를 그린다.
+        both = sorted({r["repeat"] for r in mine[SIM_ARMS[0]]} & {r["repeat"] for r in mine[SIM_ARMS[1]]})
+        if both:
+            pair = [next(r for r in mine[arm] if r["repeat"] == both[0])["stock"] for arm in SIM_ARMS]
+            body += (f'<h3>일별 재고 (가정 위의 값, {both[0]}회차 한 번의 실행, 점선은 안전 재고)</h3><p class="legend">{legend}</p><div class="charts">'
+                     + "".join(stock_chart(item[2], item[3], data["plan"][item[0]][2], [line[item[0]] for line in pair]) for item in sim_data.ITEMS if item[0] in pair[0])
+                     + "</div>")
+    return layout("시뮬레이션", body)
+
+
 PAGES = {"invoice": page_invoice, "request": page_request, "order": page_order}
 
 
@@ -486,6 +578,8 @@ class Handler(BaseHTTPRequestHandler):
             found = re.fullmatch(r"/(invoice|request|order)/([\w-]+)", self.path)
             if self.path == "/":
                 self.send(page_index())
+            elif self.path == "/simulation":
+                self.send(page_simulation())
             elif found:
                 self.send(PAGES[found.group(1)](found.group(2)))
             else:

@@ -1,4 +1,5 @@
 """현황 화면 점검. 모델을 부르지 않는다. 실행: .venv/bin/python test_app.py"""
+import json
 import tempfile
 from pathlib import Path
 from types import SimpleNamespace as NS
@@ -99,4 +100,17 @@ with tempfile.TemporaryDirectory() as folder:
     new = app.register(po, "A-1", "2026-12-20", {f"qty_{line}": "5000", f"price_{line}": "120"})
     assert new in app.page_order(po) and app.state_of(new) is None and po in app.page_invoice(new)
 tools.DB_PATH = original
+
+results = app.SIM_DIR                                   # 시뮬레이션 화면: 결과 없음, 일부만 끝난 결과
+with tempfile.TemporaryDirectory() as folder:
+    app.SIM_DIR = Path(folder)
+    assert "저장된 결과가 없습니다" in app.page_simulation()
+    metrics = {"exception_invoices": 2, "purchase_cost": 1000, "avg_days_to_approve": None}
+    one = lambda arm: {"scenario": "기본", "arm": arm, "repeat": 1, "metrics": metrics, "picked": {"S01": 3}, "stock": {"I01": [5, 0, 7]}}
+    (app.SIM_DIR / "sim-dry-1.json").write_text(json.dumps({
+        "dry": True, "seed": 1, "start": "2026-12-01", "days": 3, "repeats": 3, "model": None, "scenarios": {"기본": {"S01": 0.1}, "다른 조건": {"S01": 0.2}},
+        "plan": {"I01": [1, 5, 4, 2]}, "runs": [one("에이전트"), one("가장 싼 곳")]}), encoding="utf-8")
+    page = app.page_simulation()
+    assert "실행 2/12" in page and "모델 없이" in page and "아직 결과가 없습니다" in page and "<polyline" in page and "대성정밀 3" in page
+app.SIM_DIR = results
 print("ok")

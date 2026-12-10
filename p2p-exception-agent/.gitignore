@@ -1,2 +1,4 @@
 # seed.py로 다시 만들 수 있는 파일
 p2p.db
+# 모델 없이 돌린 시뮬레이션 결과(다시 만들 수 있다)
+sim_results/sim-dry-*
