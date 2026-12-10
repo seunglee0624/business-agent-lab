@@ -113,7 +113,7 @@ GET_CONTRACT_PRICE = {
 
 def get_contract_price(supplier_id, item_id, date):
     try:
-        Date.fromisoformat(date)
+        date = Date.fromisoformat(date).isoformat()  # 20261005 같은 형식도 SQL의 글자 비교가 맞게 되도록 고쳐 쓴다
     except (TypeError, ValueError):
         raise ValueError("date must be YYYY-MM-DD")
     # 없는 품목을 "계약 없음"으로 답하면 모델이 계약이 없다고 잘못 결론 낸다. 오류로 알린다.

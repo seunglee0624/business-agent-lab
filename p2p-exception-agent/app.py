@@ -57,13 +57,13 @@ def state_of(invoice_id):
 
 
 def review(invoice_id, action, note):
-    """담당자가 넘어온 건을 승인하거나 반려한다."""
+    """담당자가 넘어온 건을 승인하거나 반려한다. 공급사 문의 중인 건도 답을 받은 뒤 여기서 닫는다."""
     if action not in ("approve", "reject"):
         raise ValueError("승인 또는 반려만 고를 수 있습니다")
     if not note.strip():
         raise ValueError("사유를 적어야 합니다")
-    if state_of(invoice_id) != "escalate":
-        raise ValueError(f"송장 {invoice_id}는 담당자 대기 상태가 아닙니다")
+    if state_of(invoice_id) not in ("escalate", "ask_supplier"):
+        raise ValueError(f"송장 {invoice_id}는 담당자 대기나 공급사 문의 상태가 아닙니다")
     agent.record(invoice_id, {"decision": action, "reason": note.strip(), "supplier_message": "", "tool_calls": []}, "human")
     if action == "reject":  # 규칙이 반려된 송장의 청구를 중복으로 세지 않게 상태를 남긴다
         with closing(sqlite3.connect(tools.DB_PATH)) as db, db:
@@ -77,8 +77,37 @@ def day(text):
         raise ValueError(f"날짜는 2026-12-09처럼 적어야 합니다: {text!r}") from None
 
 
+def reprocess(po_id, settings, client=None):
+    """발주서를 기다리던 보류 송장을 다시 처리한다. (다시 처리한 송장, 실패한 송장)을 돌려준다."""
+    waiting = tools._rows(
+        """SELECT DISTINCT il.invoice_id FROM invoice_lines il JOIN po_lines pl ON pl.id = il.po_line_id
+           WHERE pl.po_id = ? ORDER BY il.invoice_id""", po_id)
+    again, failed = [], []
+    for invoice_id in [row["invoice_id"] for row in waiting if state_of(row["invoice_id"]) == "hold"]:
+        try:
+            run.process(invoice_id, settings, client)
+            again.append(invoice_id)
+        except Exception:  # noqa: BLE001  모델 호출 오류. 입고나 마감은 이미 저장됐으므로 실패로 뭉뚱그리지 않고 따로 알린다
+            failed.append(invoice_id)
+    return again, failed
+
+
+def reprocessed(again, failed):
+    return ((f"보류 중이던 {', '.join(again)}을(를) 다시 처리했습니다." if again else "다시 처리한 보류 송장은 없습니다.")
+            + (f" {', '.join(failed)}은(는) 에이전트 호출에 실패해 보류로 남았습니다. 송장 화면에서 다시 처리하세요." if failed else ""))
+
+
+def close_order(po_id, settings, client=None):
+    """더 올 입고가 없는 발주서를 닫고, 그 발주서를 기다리던 보류 송장을 다시 처리한다."""
+    if tools.get_purchase_order(po_id)["status"] != "open":
+        raise ValueError(f"발주서 {po_id}는 열린 상태가 아닙니다")
+    with closing(sqlite3.connect(tools.DB_PATH)) as db, db:
+        db.execute("UPDATE purchase_orders SET status = 'closed' WHERE id = ?", (po_id,))
+    return reprocess(po_id, settings, client)
+
+
 def add_receipt(po_line_id, received_date, qty, settings, client=None):
-    """입고를 등록하고, 그 발주서를 기다리던 보류 송장을 다시 처리한다. 다시 처리한 송장 번호를 돌려준다."""
+    """입고를 등록하고, 그 발주서를 기다리던 보류 송장을 다시 처리한다. (다시 처리한 송장, 실패한 송장)을 돌려준다."""
     day(received_date)
     if qty <= 0:
         raise ValueError("입고 수량은 1 이상이어야 합니다")
@@ -88,13 +117,7 @@ def add_receipt(po_line_id, received_date, qty, settings, client=None):
     if line[0]["status"] != "open":
         raise ValueError(f"발주서 {line[0]['po_id']}는 {line[0]['status']} 상태라 입고를 등록할 수 없습니다")
     purchasing.receive(po_line_id, received_date, qty)
-    waiting = tools._rows(
-        """SELECT DISTINCT il.invoice_id FROM invoice_lines il JOIN po_lines pl ON pl.id = il.po_line_id
-           WHERE pl.po_id = ? ORDER BY il.invoice_id""", line[0]["po_id"])
-    again = [row["invoice_id"] for row in waiting if state_of(row["invoice_id"]) == "hold"]
-    for invoice_id in again:
-        run.process(invoice_id, settings, client)
-    return again
+    return reprocess(line[0]["po_id"], settings, client)
 
 
 def source(request_id, client=None):
@@ -120,7 +143,7 @@ def register(po_id, invoice_no, invoice_date, form):
 
 
 def process(invoice_id, settings, client=None):
-    if state_of(invoice_id) is not None:
+    if state_of(invoice_id) not in (None, "hold"):  # 보류는 입고나 마감 뒤 재처리가 실패했을 때 다시 돌릴 수 있다
         raise ValueError(f"송장 {invoice_id}는 이미 처리됐습니다")
     run.process(invoice_id, settings, client)
 
@@ -425,6 +448,8 @@ def page_order(po_id, message=""):
         f'<p class="sub">{escape(order["supplier_name"])} · 발주일 {escape(order["order_date"])} · 상태 {escape(order["status"])}'
         + (f' · <a href="/request/{request[0]["id"]}">구매 요청 PR-{request[0]["id"]}</a>' if request else "") + "</p>"
         f"<h2>품목과 입고</h2>{lines}"
+        + (f'<form method="post" action="/close-order">{hidden}<button>입고 마감</button> '
+           '<span class="sub">더 올 입고가 없을 때 발주서를 닫는다. 보류 중인 송장을 다시 처리한다(불일치가 있으면 과금).</span></form>' if order["status"] == "open" else "") +
         f"<h2>이 발주서의 송장</h2>{invoice_table([row for row in invoices() if row['id'] in mine], '아직 송장이 없습니다.')}"
         f'<h2>송장 등록</h2><form class="box" method="post" action="/register">{hidden}'
         '<p class="sub">공급사가 보낸 송장을 적힌 그대로 옮긴다. 수량을 비운 품목은 청구하지 않은 것으로 본다. 맞는지는 등록한 뒤 규칙과 조사 에이전트가 본다.</p>'
@@ -465,13 +490,13 @@ def page_invoice(invoice_id, message=""):
     decisions = tools._rows("SELECT * FROM decisions WHERE invoice_id = ? ORDER BY id", invoice_id)
     trail = "".join(trail_box(LABEL[row["decision"]], row["decision"], row) for row in decisions)
     action = ""
-    if state == "escalate":
-        action = (f'<h2>담당자 결정</h2><form class="box" method="post" action="/review"><input type="hidden" name="invoice_id" value="{escape(invoice_id)}">'
+    if state in ("escalate", "ask_supplier"):
+        action = (f'<h2>{"담당자 결정" if state == "escalate" else "공급사 답을 받은 뒤 닫기"}</h2><form class="box" method="post" action="/review"><input type="hidden" name="invoice_id" value="{escape(invoice_id)}">'
                   '<label for="note">사유 (필수)</label><textarea id="note" name="note" rows="2" required></textarea><p>'
                   '<button class="go" name="action" value="approve">승인</button> <button class="no" name="action" value="reject">반려</button></p></form>')
-    elif state is None:
+    elif state in (None, "hold"):
         action = (f'<form method="post" action="/process"><input type="hidden" name="invoice_id" value="{escape(invoice_id)}">'
-                  '<button>이 송장 처리</button> <span class="sub">불일치가 있으면 에이전트를 부른다(과금).</span></form>')
+                  f'<button>{"이 송장 처리" if state is None else "다시 처리"}</button> <span class="sub">불일치가 있으면 에이전트를 부른다(과금).</span></form>')
     body = (
         f'<p><a href="/">← 현황으로</a></p><h1>{escape(invoice_id)} {tag(state)}</h1>'
         f'<p class="sub">{escape(supplier["name"])} · 송장 번호 {escape(invoice["invoice_no"])} · 송장일 {escape(invoice["invoice_date"])} · '
@@ -733,8 +758,9 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError("입고할 품목이 없습니다")
             if not form.get("qty", "").isdigit():
                 raise ValueError("입고 수량은 숫자로 적어야 합니다")
-            again = add_receipt(int(form["po_line_id"]), form.get("received_date", ""), int(form["qty"]), self.settings)
-            return "입고를 등록했습니다. " + (f"보류 중이던 {', '.join(again)}을(를) 다시 처리했습니다." if again else "다시 처리할 보류 송장은 없습니다.")
+            return "입고를 등록했습니다. " + reprocessed(*add_receipt(int(form["po_line_id"]), form.get("received_date", ""), int(form["qty"]), self.settings))
+        if self.path == "/close-order":
+            return "발주서를 닫았습니다. " + reprocessed(*close_order(form.get("po_id", ""), self.settings))
         if self.path == "/process":
             # shortcut: 에이전트 호출이 끝날 때까지 화면이 기다린다(건당 10~20초). 건수가 많아지면 백그라운드 작업으로 바꾼다.
             process(invoice_id, self.settings)

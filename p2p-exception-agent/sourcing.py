@@ -38,6 +38,7 @@ def _request(request_id):
 def get_supplier_options(request_id, order_date):
     request = _request(request_id)
     day = date.fromisoformat(order_date)
+    order_date = day.isoformat()  # 20261005 같은 형식도 SQL의 글자 비교가 맞게 되도록 고쳐 쓴다
     try:
         date.fromisoformat(request["need_by"])
     except ValueError:  # 글자 비교로 넘어가면 엉뚱한 공급사가 후보가 된다
@@ -192,7 +193,7 @@ def decide(request_id, today, settings, client=None):
                 function = FUNCTIONS.get(block.name)
                 try:
                     text, is_error = (json.dumps(function(**block.input), ensure_ascii=False), False) if function else (f"unknown tool: {block.name}", True)
-                except (ValueError, TypeError) as error:
+                except (ValueError, TypeError, sqlite3.Error) as error:
                     text, is_error = f"error: {error}", True
                 calls.append({"tool": block.name, "input": block.input, "result": text, "is_error": is_error})
             results.append({"type": "tool_result", "tool_use_id": block.id, "content": text, "is_error": is_error})
@@ -251,14 +252,22 @@ def process(request_id, today, settings, client=None):
         raise ValueError(f"구매 요청 {request_id}는 발주 대기 상태가 아닙니다")
     result = decide(request_id, today, settings, client)
     if result["decision"] == "order":
-        options = get_supplier_options(request_id, today)
-        chosen = [row for row in options if row["supplier_id"] == result["supplier_id"]] if isinstance(options, list) else []
         problem = None
-        if not chosen or chosen[0]["unit_price"] is None:
+        try:
+            options = get_supplier_options(request_id, today)
+        except ValueError as error:  # 필요일이 날짜가 아닌 요청: 예외로 끝내지 않고 담당자에게 넘긴다
+            options, problem = [], f"후보를 확인할 수 없어({error})"
+        chosen = [row for row in options if row["supplier_id"] == result["supplier_id"]] if isinstance(options, list) else []
+        if problem:
+            pass
+        elif not chosen or chosen[0]["unit_price"] is None:
             problem = f"고른 공급사 {result['supplier_id']!r}는 이 품목의 유효한 계약 단가가 없어"
         elif chosen[0]["order_total"] > settings["agent_order_limit_won"]:
             # 한도는 지시문에만 맡기지 않고 코드로도 막는다.
             problem = f"발주 금액 {chosen[0]['order_total']}원이 에이전트 발주 한도 {settings['agent_order_limit_won']}원을 넘어"
+        elif not chosen[0]["eligible"]:
+            # 필요일과 최소 발주 수량도 지시문에만 맡기지 않는다. 담당자는 review()로 이런 공급사도 고를 수 있다.
+            problem = f"고른 공급사 {result['supplier_id']!r}는 필요일이나 최소 발주 수량을 맞추지 못해"
         if problem:
             result = {**result, "decision": "escalate", "supplier_id": "", "warning": "",
                       "reason": f"[프로그램] {problem} 담당자에게 넘김. 에이전트의 원래 판단(발주 {result['supplier_id']}): {result['reason']}"}

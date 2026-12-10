@@ -49,7 +49,7 @@ with tempfile.TemporaryDirectory() as folder:
     short = line["qty"] - sum(r["qty"] for r in tools.get_receipts(line["po_id"]))
     assert short > 0 and raises(app.add_receipt, line["po_line_id"], "2026-13-01", short, settings)
     assert raises(app.add_receipt, line["po_line_id"], "2026-12-01", 0, settings)
-    assert app.add_receipt(line["po_line_id"], "2026-12-01", short, settings) == [held]
+    assert app.add_receipt(line["po_line_id"], "2026-12-01", short, settings) == ([held], [])
     assert app.state_of(held) == "approve"
 
     # 담당자 처리함: 넘어온 건을 사유와 함께 반려한다
@@ -65,6 +65,27 @@ with tempfile.TemporaryDirectory() as folder:
                                         [(line["po_line_id"], line["qty"], line["unit_price"]) for line in old["lines"]])
     assert "duplicate" not in rules.check(again, settings)["kinds"]
     assert limit not in [each["id"] for each in tools.get_past_invoices(old["supplier_id"])]  # 에이전트의 조회에도 나오지 않는다
+
+    # 공급사 문의 중인 건은 답을 받은 뒤 담당자가 닫는다. 닫으면 정정 송장이 중복으로 걸리지 않는다
+    asked = case["D06"]["invoices"][0][0]
+    app.run.process(asked, settings, fake("ask_supplier"))
+    assert "공급사 답을 받은 뒤 닫기" in app.page_invoice(asked)
+    app.review(asked, "reject", "공급사가 정정 송장을 다시 보내기로 함")
+    assert tools.get_invoice(asked)["status"] == "rejected"
+
+    # 입고 마감: 발주서를 닫고 보류 송장을 다시 처리한다. 에이전트 호출이 실패해도 마감은 남고 송장은 보류로 남는다
+    waiting = next(row["id"] for row in app.invoices() if row["state"] is None
+                   and tools.get_purchase_order(tools.get_invoice(row["id"])["lines"][0]["po_id"])["status"] == "open")
+    po = tools.get_invoice(waiting)["lines"][0]["po_id"]
+    app.run.process(waiting, settings, fake("hold"))
+    assert "입고 마감" in app.page_order(po) and "다시 처리" in app.page_invoice(waiting)
+    real = app.run.process
+    app.run.process = lambda *args: 1 / 0
+    assert app.close_order(po, settings) == ([], [waiting]) and app.state_of(waiting) == "hold"
+    app.run.process = real
+    assert tools.get_purchase_order(po)["status"] == "closed" and "입고 마감" not in app.page_order(po) and raises(app.close_order, po, settings)
+    app.process(waiting, settings, fake("ask_supplier"))    # 보류는 다시 처리할 수 있다
+    assert app.state_of(waiting) != "hold" and "실패해 보류로" in app.reprocessed([], [waiting])
 
     page = app.page_invoice(held)
     assert "가짜 &lt;b&gt;근거&lt;/b&gt;" in page and "<b>근거</b>" not in page  # 모델이 쓴 글은 그대로 넣지 않는다

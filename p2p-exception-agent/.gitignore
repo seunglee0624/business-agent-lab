@@ -2,3 +2,7 @@
 p2p.db
 # 모델 없이 돌린 시뮬레이션 결과(다시 만들 수 있다)
 sim_results/sim-dry-*
+# 공개 저장소에 넣지 않는 것
+proposal/
+eval_cases.old-copy.py
+.claude/

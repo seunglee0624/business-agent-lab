@@ -232,21 +232,28 @@ def main():
         sys.exit(__doc__)
     RESULTS.mkdir(exist_ok=True)
     path = RESULTS / f"sim-{'dry-' if dry else ''}{datetime.now():%Y%m%d-%H%M%S}.json"
-    runs = []
+    runs, failed = [], []
     todo = [(scenario, arm, repeat) for scenario in SCENARIOS for repeat in range(1, REPEATS + 1) for arm in ARMS]
     # 실행마다 임시 DB가 따로라 서로 섞이지 않는다. 프로세스 넷으로 나눠 돌린다(하나씩 돌리면 두 시간쯤 걸린다).
     with ProcessPoolExecutor(max_workers=4) as pool:
         jobs = {pool.submit(play, scenario, arm, repeat, dry): (scenario, arm, repeat) for scenario, arm, repeat in todo}
         for job in as_completed(jobs):
-            if True:
-                scenario, arm, repeat = jobs[job]
-                runs.append({"scenario": scenario, "arm": arm, "repeat": repeat, **job.result()})
-                runs.sort(key=lambda r: todo.index((r["scenario"], r["arm"], r["repeat"])))
-                path.write_text(json.dumps({   # 실행 하나가 끝날 때마다 저장: 중간에 끊겨도 잃지 않는다
-                    "dry": dry, "seed": SEED, "start": START.isoformat(), "days": DAYS, "repeats": REPEATS, "model": None if dry else agent.MODEL,
-                    "scenarios": SCENARIOS, "plan": sim_data.PLAN, "prompts": [run_prompt(), sourcing.prompt_version()], "runs": runs,
-                }, ensure_ascii=False), encoding="utf-8")
-                print(f"{scenario} / {arm} / {repeat}회차 끝", flush=True)
+            scenario, arm, repeat = jobs[job]
+            try:
+                result = job.result()
+            except Exception as error:  # noqa: BLE001  실행 하나가 실패해도 나머지 결과는 저장한다
+                failed.append((scenario, arm, repeat))
+                print(f"{scenario} / {arm} / {repeat}회차 실패: {type(error).__name__}: {error}", flush=True)
+                continue
+            runs.append({"scenario": scenario, "arm": arm, "repeat": repeat, **result})
+            runs.sort(key=lambda r: todo.index((r["scenario"], r["arm"], r["repeat"])))
+            path.write_text(json.dumps({   # 실행 하나가 끝날 때마다 저장: 중간에 끊겨도 잃지 않는다
+                "dry": dry, "seed": SEED, "start": START.isoformat(), "days": DAYS, "repeats": REPEATS, "model": None if dry else agent.MODEL,
+                "scenarios": SCENARIOS, "plan": sim_data.PLAN, "prompts": [run_prompt(), sourcing.prompt_version()], "runs": runs,
+            }, ensure_ascii=False), encoding="utf-8")
+            print(f"{scenario} / {arm} / {repeat}회차 끝", flush=True)
+    if failed:
+        print(f"\n실패한 실행 {len(failed)}개: {failed}. 아래 표는 끝난 실행만으로 낸 것이다.")
     report(runs)
     calls = sum(r["metrics"]["sourcing_calls"] + r["metrics"]["invoice_calls"] for r in runs)
     print(f"\n에이전트 호출 합계: {calls}회{' (모델 없이 센 값)' if dry else ''}\n결과: {path}")

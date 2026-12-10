@@ -91,7 +91,7 @@ def run_tool(name, arguments):
         return f"unknown tool: {name}", True
     try:
         return json.dumps(function(**arguments), ensure_ascii=False), False
-    except (ValueError, TypeError) as error:  # 없는 번호, 잘못된 인자: 모델이 보고 고칠 수 있게 돌려준다
+    except (ValueError, TypeError, sqlite3.Error) as error:  # 없는 번호, 잘못된 인자(목록 같은 것 포함): 모델이 보고 고칠 수 있게 돌려준다
         return f"error: {error}", True
 
 

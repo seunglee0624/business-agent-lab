@@ -20,6 +20,9 @@ with temp_db():
     assert tools.get_contract_price("S1", "I1", "2026-07-01")[0]["unit_price"] == 110
     assert isinstance(tools.get_contract_price("S1", "I1", "2025-12-31"), str)
     assert tools.get_contract_price("S1", "P-001", "2026-07-01")[0]["unit_price"] == 110  # 부품 번호로도 조회된다
+    assert tools.get_contract_price("S1", "I1", "20260701")[0]["unit_price"] == 110      # 날짜 형식이 달라도 같은 답
+    import agent
+    assert agent.run_tool("get_purchase_order", {"po_id": ["없음"]})[1]                    # 목록 같은 인자는 오류로 돌려준다
 
     # 송장 한 장이 발주서 두 건을 청구한다
     assert {line["po_id"] for line in tools.get_invoice("INV1")["lines"]} == {"PO1", "PO2"}

@@ -53,6 +53,13 @@ with tempfile.TemporaryDirectory() as folder:
     assert over["decision"] == "escalate" and over["reason"].startswith("[프로그램]") and sourcing._request(6)["status"] == "escalated"
     wrong = sourcing.process(2, cases.TODAY, settings, fake("order", "S02"))   # S02는 볼트를 공급하지 않는다
     assert wrong["decision"] == "escalate" and sourcing._request(2)["status"] == "escalated"
-    assert len(tools._rows("SELECT id FROM sourcing_decisions")) == 3
+    late = sourcing.process(3, cases.TODAY, settings, fake("order", "S04"))    # 필요일을 못 맞추는 공급사: 후보가 아니다
+    assert late["decision"] == "escalate" and "필요일" in late["reason"] and sourcing._request(3)["status"] == "escalated"
+    with sourcing.closing(sourcing.sqlite3.connect(tools.DB_PATH)) as db, db:  # 필요일이 날짜가 아닌 요청: 예외 대신 넘긴다
+        db.execute("UPDATE purchase_requests SET need_by = '미정' WHERE id = 4")
+    unknown = sourcing.process(4, cases.TODAY, settings, fake("order", "S01"))
+    assert unknown["decision"] == "escalate" and unknown["reason"].startswith("[프로그램]")
+    assert len(tools._rows("SELECT id FROM sourcing_decisions")) == 5
+    assert sourcing.get_supplier_options(5, cases.TODAY.replace("-", "")) == sourcing.get_supplier_options(5, cases.TODAY)  # 날짜 형식이 달라도 같다
 tools.DB_PATH = original
 print("ok")
