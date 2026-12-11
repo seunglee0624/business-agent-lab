@@ -17,7 +17,9 @@ from pathlib import Path
 from statistics import mean, pstdev
 from html import escape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import parse_qs
+from urllib.parse import parse_qs, quote
+
+import anthropic
 
 import agent
 import purchasing
@@ -142,6 +144,25 @@ def register(po_id, invoice_no, invoice_date, form):
     return purchasing.register_invoice(po_id, invoice_no, invoice_date, lines)
 
 
+def each_one(todo, work):
+    """여러 건을 차례로 처리한다. 한 건이 실패해도 다음 건으로 간다. (결과들, 실패 안내문)을 돌려준다.
+
+    두 건이 잇달아 실패하면 연결이나 키 문제로 보고 멈춘다. 남은 건마다 제한 시간을 다 기다리지 않기 위해서다.
+    """
+    done, errors, row = [], [], 0
+    for each in todo:
+        try:
+            done.append(work(each))
+            row = 0
+        except Exception as error:  # noqa: BLE001  모델 호출 오류. 앞서 끝난 건은 이미 저장됐다
+            errors.append(type(error).__name__)
+            row += 1
+            if row == 2:
+                break
+    left = len(todo) - len(done)
+    return done, (f" {left}건은 처리하지 못해 그대로 남았습니다({errors[-1]}{', 두 건이 잇달아 실패해 멈춤' if row == 2 else ''}). 다시 누르면 남은 건만 처리합니다." if errors else "")
+
+
 def process(invoice_id, settings, client=None):
     if state_of(invoice_id) not in (None, "hold"):  # 보류는 입고나 마감 뒤 재처리가 실패했을 때 다시 돌릴 수 있다
         raise ValueError(f"송장 {invoice_id}는 이미 처리됐습니다")
@@ -188,7 +209,7 @@ input,textarea,select,button{font:inherit} input,textarea,select{padding:7px 10p
 textarea{width:100%;box-sizing:border-box}
 button{cursor:pointer;padding:8px 20px;border:1px solid #7c7c7c;background:transparent;color:#fff;border-radius:500px;font-weight:700}
 button:hover{border-color:#fff} button.go{background:#1ed760;color:#000;border-color:#1ed760} button.go:hover{background:#3be477}
-button.no{background:#c0392b;color:#fff;border-color:#c0392b}
+button.no{background:#c0392b;color:#fff;border-color:#c0392b} button:disabled{opacity:.5;cursor:wait}
 :focus-visible{outline:2px solid #fff;outline-offset:2px}
 .msg{background:#1f1f1f;border-left:4px solid #1ed760;border-radius:6px;padding:10px 14px;margin:0 0 16px}
 .empty{color:#b3b3b3;padding:8px 0}
@@ -216,6 +237,13 @@ MENU = [("/", "현황"), ("/#stock", "1. 재고와 구매 요청"), ("/#orders",
         ("/#pay", "4. 지급 예정"), ("/#suppliers", "5. 공급사별 예외 현황"), ("/simulation", "시뮬레이션")]
 
 
+# 양식을 보내면 응답이 올 때까지(에이전트는 10~20초) 단추를 잠가 두 번 누르지 못하게 한다.
+# setTimeout: 누른 단추의 값이 양식에 실린 뒤에 잠근다. pageshow: 뒤로 가기로 돌아왔을 때 잠긴 채 남지 않게 한다.
+WAIT_SCRIPT = ('<script>addEventListener("submit",e=>{if(e.submitter)e.submitter.textContent="처리 중…";'
+               'setTimeout(()=>document.querySelectorAll("button").forEach(b=>b.disabled=true))});'
+               'addEventListener("pageshow",e=>{if(e.persisted)location.reload()})</script>')
+
+
 def tag(state):
     return f'<span class="tag {state}">{LABEL[state]}</span>'
 
@@ -230,7 +258,7 @@ def layout(title, body, message=""):
     return (f'<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
             f'<title>{escape(title)}</title><link rel="stylesheet" href="{FONT_SHEET}"><style>{STYLE}</style></head><body>'
             f'<nav aria-label="메뉴"><div class="brand">구매<span>–</span>지급</div>{menu}</nav>'
-            f"<main>{note}{body}</main></body></html>")
+            f"<main>{note}{body}</main>{WAIT_SCRIPT}</body></html>")
 
 
 def invoice_table(rows, empty):
@@ -295,7 +323,7 @@ def page_index(message=""):
         for row in requests
     )
     source_all = ('<form method="post" action="/source-all"><p><button>발주 대기 요청 모두 발주 에이전트에 맡기기</button> '
-                  '<span class="sub">공급사를 골라 발주하거나 담당자에게 넘긴다(과금, 건당 10~20초).</span></p></form>') if waiting else ""
+                  '<span class="sub">(과금)</span></p></form>') if waiting else ""
     orders = tools._rows(
         """SELECT po.id, s.name AS supplier_name, po.order_date, i.part_no, i.name, i.unit, pl.qty,
                   (SELECT COALESCE(SUM(r.qty), 0) FROM receipts r WHERE r.po_line_id = pl.id) AS received
@@ -313,15 +341,13 @@ def page_index(message=""):
         for row in schedule
     )
     run_all = ('<form method="post" action="/process-all"><button>미처리 송장 모두 처리</button> '
-               '<span class="sub">불일치가 있는 건은 에이전트를 부른다(과금, 건당 10~20초).</span></form>') if todo else ""
+               '<span class="sub">(불일치 건만 과금)</span></form>') if todo else ""
     body = (
         "<h1>구매–지급 현황</h1>"
-        '<p class="sub">재고가 모자라면 구매 요청이 생기고, 발주 에이전트가 공급사를 골라 발주한다. 송장은 규칙이 대조해 승인하고, 어긋난 건만 조사 에이전트가 본다. '
-        "에이전트가 정하지 못한 건은 담당자가 정한다.</p>"
         f'<div class="cards">{cards}</div>'
         '<h2 id="stock">1. 재고와 구매 요청</h2>'
         + ('<p class="legend"><span class="key hand" style="margin-left:0"></span>재고<span class="key order"></span>발주 잔량<span class="key asked"></span>요청 중'
-           '<span class="key safe"></span>안전 재고(구매 요청을 만드는 기준선) · 세 가지를 합친 막대가 흰 선에 못 미치면 정해 둔 수량만큼 구매 요청을 만든다. 길이는 품목별 비율이다.</p>'
+           '<span class="key safe"></span>안전 재고 · 길이는 품목별 비율</p>'
            f'<table><tr><th>품목</th><th>한눈에 보기</th><th class="n">재고</th><th class="n">발주 잔량</th><th class="n">요청 중</th><th class="n">안전 재고</th><th></th></tr>{stock_rows}</table>'
            '<form method="post" action="/check-stock"><p><button>재고 점검</button> '
            '<span class="sub">재고 + 발주 잔량 + 요청 중인 수량이 안전 재고보다 적은 품목에 구매 요청을 만든다(규칙).</span></p></form>' if stock_rows
@@ -341,7 +367,7 @@ def page_index(message=""):
            f'<table><tr><th>송장</th><th>공급사</th><th>지급 조건</th><th>지급 예정일</th><th class="n">금액</th></tr>{pay_rows}</table>' if schedule
            else '<p class="empty">지급할 송장이 없습니다.</p>')
         + '<h2 id="suppliers">5. 공급사별 예외 현황</h2>'
-        + ('<p class="sub">송장의 처음 판단 기준. 발주 에이전트가 공급사를 고를 때 이 이력을 조회한다.</p><table><tr><th>공급사</th><th class="n">처리한 송장</th>'
+        + ('<p class="sub">송장의 처음 판단 기준.</p><table><tr><th>공급사</th><th class="n">처리한 송장</th>'
            '<th class="n">규칙이 결정</th><th class="n">에이전트로 넘어감</th><th>예외 비율</th><th class="n">공급사 문의</th>'
            f'<th class="n">보류</th><th class="n">담당자에게</th></tr>{supplier_rows}</table>' if suppliers
            else '<p class="empty">아직 처리한 송장이 없습니다.</p>')
@@ -386,7 +412,7 @@ def page_request(request_id, message=""):
             f'<td>{"후보" if row["eligible"] else "후보 아님"}</td></tr>'
             for row in options
         )
-        table = ('<p class="sub">오늘 발주한다고 보고 계산한 값. 발주 에이전트가 조회하는 자료와 같다.</p>'
+        table = ('<p class="sub">오늘 발주한다고 보고 계산한 값.</p>'
                  '<table><tr><th>공급사</th><th class="n">계약 단가</th><th class="n">발주 금액</th><th>가장 빠른 입고일</th><th>최소 발주 수량</th>'
                  f'<th class="n">송장 이력 (공급사 문의)</th><th></th></tr>{option_rows}</table>')
     else:
@@ -396,7 +422,7 @@ def page_request(request_id, message=""):
     action = ""
     if request["status"] == "open":
         action = (f'<form method="post" action="/source"><input type="hidden" name="request_id" value="{request["id"]}">'
-                  '<p><button class="go">발주 에이전트에 맡기기</button> <span class="sub">공급사를 골라 발주하거나 담당자에게 넘긴다(과금, 10~20초).</span></p></form>')
+                  '<p><button class="go">발주 에이전트에 맡기기</button> <span class="sub">(과금)</span></p></form>')
     elif request["status"] == "escalated":
         choices = "".join(f'<option value="{escape(row["supplier_id"])}">{escape(row["supplier_name"])}</option>'
                           for row in (options if isinstance(options, list) else []) if row["unit_price"] is not None)
@@ -449,10 +475,10 @@ def page_order(po_id, message=""):
         + (f' · <a href="/request/{request[0]["id"]}">구매 요청 PR-{request[0]["id"]}</a>' if request else "") + "</p>"
         f"<h2>품목과 입고</h2>{lines}"
         + (f'<form method="post" action="/close-order">{hidden}<button>입고 마감</button> '
-           '<span class="sub">더 올 입고가 없을 때 발주서를 닫는다. 보류 중인 송장을 다시 처리한다(불일치가 있으면 과금).</span></form>' if order["status"] == "open" else "") +
+           '<span class="sub">보류 중인 송장을 다시 처리한다(불일치 건만 과금).</span></form>' if order["status"] == "open" else "") +
         f"<h2>이 발주서의 송장</h2>{invoice_table([row for row in invoices() if row['id'] in mine], '아직 송장이 없습니다.')}"
         f'<h2>송장 등록</h2><form class="box" method="post" action="/register">{hidden}'
-        '<p class="sub">공급사가 보낸 송장을 적힌 그대로 옮긴다. 수량을 비운 품목은 청구하지 않은 것으로 본다. 맞는지는 등록한 뒤 규칙과 조사 에이전트가 본다.</p>'
+        '<p class="sub">수량을 비운 품목은 청구하지 않은 것으로 본다.</p>'
         '<label for="no">공급사 송장 번호</label><input id="no" name="invoice_no" required>'
         f'<label for="day">송장일</label><input id="day" type="date" name="invoice_date" value="{date.today()}" required>'
         f"<table>{bill}</table><p><button>송장 등록</button></p></form>"
@@ -496,7 +522,7 @@ def page_invoice(invoice_id, message=""):
                   '<button class="go" name="action" value="approve">승인</button> <button class="no" name="action" value="reject">반려</button></p></form>')
     elif state in (None, "hold"):
         action = (f'<form method="post" action="/process"><input type="hidden" name="invoice_id" value="{escape(invoice_id)}">'
-                  f'<button>{"이 송장 처리" if state is None else "다시 처리"}</button> <span class="sub">불일치가 있으면 에이전트를 부른다(과금).</span></form>')
+                  f'<button>{"이 송장 처리" if state is None else "다시 처리"}</button> <span class="sub">(불일치 건만 과금)</span></form>')
     body = (
         f'<p><a href="/">← 현황으로</a></p><h1>{escape(invoice_id)} {tag(state)}</h1>'
         f'<p class="sub">{escape(supplier["name"])} · 송장 번호 {escape(invoice["invoice_no"])} · 송장일 {escape(invoice["invoice_date"])} · '
@@ -623,7 +649,7 @@ def page_simulation(chosen=0, detail=None):
 
     body = (f'<h1>시뮬레이션</h1><p class="msg"><b>가정 위의 시뮬레이션입니다. 실제 회사의 전망이 아닙니다.</b> 공급사 오류율, 사용량, 납품 지연은 정해 둔 가정값이고 '
             f'공급사와 담당자는 시뮬레이터가 대신합니다. 저장된 결과만 보여 줍니다.<br>'
-            f'<span class="sub">발주를 에이전트에게 맡길 때와 가장 싼 곳에 발주할 때의 {data["days"]}일 뒤 비교 · {kind} · 실행 {len(runs)}/{total} · 조건마다 {data["repeats"]}회 · {escape(path.name)}</span></p>')
+            f'<span class="sub">발주를 에이전트에게 맡길 때와 가장 싼 곳에 발주할 때의 {data["days"]}일 뒤 비교 · {kind}{f" · 실행 {len(runs)}/{total}" if len(runs) < total else ""} · 조건마다 {data["repeats"]}회</span></p>')
     if not done:
         return layout("시뮬레이션", body + '<p class="empty">두 방식이 모두 끝난 조건이 아직 없습니다.</p>')
     scenario = names[chosen] if 0 <= chosen < len(names) and names[chosen] in done else done[0]
@@ -656,7 +682,7 @@ def page_simulation(chosen=0, detail=None):
 
     labels = {**{key: label for key, label, *_ in SIM_TILES}, "wrong_decisions": "틀린 송장 결정"}
     if detail in labels:
-        body += (f'<section id="detail" class="box"><h2>{labels[detail]} 자세히 <small>{escape(scenario)} · 가정 위의 값 · <a href="/simulation?c={names.index(scenario)}">닫기</a></small></h2>'
+        body += (f'<section id="detail" class="box"><h2>{labels[detail]} 자세히 <small>{escape(scenario)} · <a href="/simulation?c={names.index(scenario)}">닫기</a></small></h2>'
                  f"{sim_detail(detail, labels[detail], data, scenario, mine)}</section>")
     # 왼쪽: 조건 셋의 예외 송장, 고른 조건의 발주처. 오른쪽: 고른 조건의 품목별 재고.
     cells = {(each, arm): cell(each, arm, "exception_invoices") for each in done for arm in SIM_ARMS}
@@ -677,14 +703,14 @@ def page_simulation(chosen=0, detail=None):
     for supplier, rate in sorted(rates.items(), key=lambda pair: -pair[1]):
         table += (f'<tr><td>{escape(name.get(supplier, supplier))}</td><td class="cmpcell">{sim_bar(rate, max(rates.values()), "#8a8a8a", f"{rate:.0%}")}</td>'
                   + "".join(f'<td class="cmpcell">{sim_bar(picked[arm].get(supplier, 0), most, color, f"{picked[arm].get(supplier, 0)}건")}</td>' for arm, color in zip(SIM_ARMS, SIM_COLORS)) + "</tr>")
-    left = (f'<figure><figcaption>예외 송장, 조건 셋 비교 <small>가정 위의 값 · 평균 ± 표준편차</small></figcaption><div class="cmp">{rows}</div></figure>'
-            f'<figure><figcaption>어느 공급사에 발주했나 <small>{escape(scenario)} · 가정 위의 값 · {len(mine[scenario, SIM_ARMS[0]])}회 합계</small></figcaption>{table}</table></figure>')
+    left = (f'<figure><figcaption>예외 송장, 조건 셋 비교 <small>평균 ± 표준편차</small></figcaption><div class="cmp">{rows}</div></figure>'
+            f'<figure><figcaption>어느 공급사에 발주했나 <small>{escape(scenario)} · {len(mine[scenario, SIM_ARMS[0]])}회 합계</small></figcaption>{table}</table></figure>')
     # 평균을 내면 톱니 모양과 재고 바닥이 뭉개지므로, 두 방식에 같은 회차 하나를 그린다.
     both = sorted({r["repeat"] for r in mine[scenario, SIM_ARMS[0]]} & {r["repeat"] for r in mine[scenario, SIM_ARMS[1]]})
     right = ""
     if both:
         pair = [next(r for r in mine[scenario, arm] if r["repeat"] == both[0])["stock"] for arm in SIM_ARMS]
-        right = (f'<figure><figcaption>일별 재고 <small>{escape(scenario)} · 가정 위의 값 · {both[0]}회차 한 번의 실행 · 점선은 안전 재고</small></figcaption><div class="charts">'
+        right = (f'<figure><figcaption>일별 재고 <small>{escape(scenario)} · {both[0]}회차 한 번의 실행 · 점선은 안전 재고</small></figcaption><div class="charts">'
                  + "".join(stock_chart(item[2], item[3], data["plan"][item[0]][2], [line[item[0]] for line in pair]) for item in sim_data.ITEMS if item[0] in pair[0])
                  + "</div></figure>")
     body += f'<div class="dash"><div>{left}</div><div>{right}</div></div>'
@@ -701,6 +727,7 @@ PAGES = {"invoice": page_invoice, "request": page_request, "order": page_order}
 
 class Handler(BaseHTTPRequestHandler):
     settings = None
+    client = None  # main()이 제한 시간을 건 모델 클라이언트를 넣는다. 점검에서는 가짜를 넣는다
     busy = threading.Lock()  # 처리 요청은 한 번에 하나만: 버튼을 두 번 눌러도 같은 송장을 두 번 처리하지 않는다
 
     def send(self, html, status=200):
@@ -712,27 +739,35 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def do_GET(self):
+        path, _, query = self.path.partition("?")
+        message = parse_qs(query).get("m", [""])[0]  # 양식을 처리한 뒤 돌아올 때 붙는 안내문
         try:
-            found = re.fullmatch(r"/(invoice|request|order)/([\w-]+)", self.path)
-            if self.path == "/":
-                self.send(page_index())
+            found = re.fullmatch(r"/(invoice|request|order)/([\w-]+)", path)
+            if path == "/":
+                self.send(page_index(message))
             elif sim := re.fullmatch(r"/simulation(\?c=(\d)(&d=(\w+))?)?", self.path):
                 self.send(page_simulation(int(sim.group(2) or 0), sim.group(4)))
             elif found:
-                self.send(PAGES[found.group(1)](found.group(2)))
+                self.send(PAGES[found.group(1)](found.group(2), message))
             else:
                 self.send(layout("없는 주소", '<p>없는 주소입니다. <a href="/">현황으로</a></p>'), 404)
         except ValueError as error:
-            self.send(layout("오류", f'<p>{escape(str(error))} <a href="/">현황으로</a></p>'), 404)
+            # 돌아갈 화면의 번호가 틀렸으면 첫 화면에 안내문만 보여 준다
+            self.send(page_index(message) if message else layout("오류", f'<p>{escape(str(error))} <a href="/">현황으로</a></p>'), 200 if message else 404)
+        except ConnectionError:  # 응답을 기다리지 않고 화면을 닫았다
+            pass
+        except Exception as error:  # noqa: BLE001  응답 없이 연결이 끊기지 않게, 무슨 오류인지 화면에 보여 준다
+            self.send(layout("오류", f'<p>화면을 만들지 못했습니다: {escape(type(error).__name__)}: {escape(str(error))} <a href="/">현황으로</a></p>'), 500)
 
     def do_POST(self):
         # shortcut: 로그인과 CSRF 방어가 없다. 127.0.0.1에서 혼자 쓰는 시연용이라서다. 여러 사람이 쓰게 되면 둘 다 넣어야 한다.
-        size = int(self.headers.get("Content-Length") or 0)
-        form = {key: values[0] for key, values in parse_qs(self.rfile.read(size).decode()).items()}
-        invoice_id = form.get("invoice_id", "")
-        # 처리한 뒤 보여 줄 화면: 양식을 보낸 화면으로 돌아간다
-        back = next(((kind, form[key]) for kind, key in (("invoice", "invoice_id"), ("request", "request_id"), ("order", "po_id")) if form.get(key)), None)
+        back = None
         try:
+            size = int(self.headers.get("Content-Length") or 0)
+            form = {key: values[0] for key, values in parse_qs(self.rfile.read(size).decode()).items()}
+            invoice_id = form.get("invoice_id", "")
+            # 처리한 뒤 보여 줄 화면: 양식을 보낸 화면으로 돌아간다
+            back = next(((kind, form[key]) for kind, key in (("invoice", "invoice_id"), ("request", "request_id"), ("order", "po_id")) if form.get(key)), None)
             with self.busy:
                 message = self.act(form, invoice_id)
             if message is None:
@@ -743,10 +778,15 @@ class Handler(BaseHTTPRequestHandler):
             message = f"처리하지 못했습니다: {error}"
         except Exception as error:  # noqa: BLE001  모델 호출 오류(키, 한도, 연결)를 화면에 보여 준다
             message = f"에이전트 호출에 실패했습니다: {type(error).__name__}: {error}"
+        # 화면을 바로 그리지 않고 그 화면으로 보낸다: 새로 고침을 눌러도 입고 등록 같은 양식이 다시 보내지지 않는다
+        where = f"/{back[0]}/{quote(str(back[1]))}" if back and self.path not in ("/check-stock", "/process-all", "/source-all") else "/"
         try:
-            self.send(PAGES[back[0]](back[1], message) if back and self.path not in ("/check-stock", "/process-all", "/source-all") else page_index(message))
-        except ValueError:  # 돌아갈 화면의 번호가 틀렸으면 첫 화면에 안내문만 보여 준다
-            self.send(page_index(message))
+            self.send_response(303)
+            self.send_header("Location", f"{where}?m={quote(message[:300])}")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+        except ConnectionError:  # 기다리다 화면을 닫았다. 처리 결과는 이미 저장됐다
+            pass
 
     def act(self, form, invoice_id):
         """요청을 실행하고 화면에 보여 줄 안내문을 돌려준다. 없는 주소면 None."""
@@ -758,22 +798,22 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError("입고할 품목이 없습니다")
             if not form.get("qty", "").isdigit():
                 raise ValueError("입고 수량은 숫자로 적어야 합니다")
-            return "입고를 등록했습니다. " + reprocessed(*add_receipt(int(form["po_line_id"]), form.get("received_date", ""), int(form["qty"]), self.settings))
+            return "입고를 등록했습니다. " + reprocessed(*add_receipt(int(form["po_line_id"]), form.get("received_date", ""), int(form["qty"]), self.settings, self.client))
         if self.path == "/close-order":
-            return "발주서를 닫았습니다. " + reprocessed(*close_order(form.get("po_id", ""), self.settings))
+            return "발주서를 닫았습니다. " + reprocessed(*close_order(form.get("po_id", ""), self.settings, self.client))
         if self.path == "/process":
             # shortcut: 에이전트 호출이 끝날 때까지 화면이 기다린다(건당 10~20초). 건수가 많아지면 백그라운드 작업으로 바꾼다.
-            process(invoice_id, self.settings)
+            process(invoice_id, self.settings, self.client)
             return "송장을 처리했습니다."
         if self.path == "/source":
             if not form.get("request_id", "").isdigit():
                 raise ValueError("구매 요청 번호가 없습니다")
-            result = source(int(form["request_id"]))
+            result = source(int(form["request_id"]), self.client)
             return "발주 에이전트가 발주했습니다." if result["decision"] == "order" else "발주 에이전트가 구매 담당자에게 넘겼습니다."
         if self.path == "/source-all":
             todo = [row["id"] for row in tools._rows("SELECT id FROM purchase_requests WHERE status = 'open' ORDER BY id")]
-            results = [source(each)["decision"] for each in todo]
-            return f"구매 요청 {len(todo)}건을 처리했습니다. 발주 {results.count('order')}건, 담당자에게 넘김 {results.count('escalate')}건."
+            results, failed = each_one(todo, lambda each: source(each, self.client)["decision"])
+            return f"구매 요청 {len(results)}건을 처리했습니다. 발주 {results.count('order')}건, 담당자에게 넘김 {results.count('escalate')}건." + failed
         if self.path == "/request-review":
             if not form.get("request_id", "").isdigit():
                 raise ValueError("구매 요청 번호가 없습니다")
@@ -787,9 +827,8 @@ class Handler(BaseHTTPRequestHandler):
             return f"구매 요청 {len(made)}건을 만들었습니다." if made else "모자란 품목이 없습니다."
         if self.path == "/process-all":
             todo = [row["id"] for row in invoices() if row["state"] is None]
-            for each in todo:
-                process(each, self.settings)
-            return f"송장 {len(todo)}건을 처리했습니다."
+            done, failed = each_one(todo, lambda each: process(each, self.settings, self.client))
+            return f"송장 {len(done)}건을 처리했습니다." + failed
         return None
 
     def log_message(self, *args):  # 요청마다 찍히는 기본 로그를 끈다
@@ -801,7 +840,12 @@ def main():
         sys.exit("p2p.db가 없습니다. 먼저 .venv/bin/python seed.py를 실행하세요.")
     Handler.settings = rules.load_settings()
     # 스레드 서버: 브라우저가 미리 열어 둔 빈 연결이 다른 요청을 막지 않게 한다. 127.0.0.1이라 이 컴퓨터에서만 열린다.
-    server = ThreadingHTTPServer(("127.0.0.1", 8000), Handler)
+    # 기본 제한 시간은 10분이라 응답이 멈추면 화면도 그만큼 멈춘다. 한 번에 60초까지만 기다리고 세 번까지 다시 시도한다.
+    Handler.client = anthropic.Anthropic(timeout=anthropic.Timeout(60, connect=5), max_retries=3)
+    try:
+        server = ThreadingHTTPServer(("127.0.0.1", 8000), Handler)
+    except OSError:
+        sys.exit("8000번 포트를 이미 쓰고 있습니다. 먼저 띄운 app.py가 있으면 그 창에서 Ctrl+C로 끝내세요.")
     print("http://127.0.0.1:8000 에서 열립니다. 끝내려면 Ctrl+C.")
     try:
         server.serve_forever()

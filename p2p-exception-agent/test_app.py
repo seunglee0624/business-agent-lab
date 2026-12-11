@@ -120,6 +120,47 @@ with tempfile.TemporaryDirectory() as folder:
     assert raises(app.register, po, "A-1", "12/20", {f"qty_{line}": "10", f"price_{line}": "120"})
     new = app.register(po, "A-1", "2026-12-20", {f"qty_{line}": "5000", f"price_{line}": "120"})
     assert new in app.page_order(po) and app.state_of(new) is None and po in app.page_invoice(new)
+
+    # 실제 서버로 주고받기: 오류가 나도 응답이 끊기지 않고, 양식을 처리한 뒤에는 화면으로 돌려보낸다
+    import threading
+    import urllib.error
+    import urllib.parse
+    import urllib.request
+
+    def broken(**request):
+        raise RuntimeError("연결 끊김")
+
+    app.Handler.settings, app.Handler.client = settings, NS(messages=NS(create=broken))
+    server = app.ThreadingHTTPServer(("127.0.0.1", 0), app.Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+
+    def call(path, **form):
+        data = urllib.parse.urlencode(form).encode() if form else None
+        try:
+            with urllib.request.urlopen(f"http://127.0.0.1:{server.server_port}{path}", data, timeout=10) as reply:
+                return reply.status, reply.url, reply.read().decode()
+        except urllib.error.HTTPError as error:
+            return error.code, error.url, error.read().decode()
+
+    assert call("/")[0] == 200 and call("/simulation")[0] == 200 and call("/invoice/INV-none")[0] == 404
+    real, app.page_invoice = app.PAGES["invoice"], None
+    app.PAGES["invoice"] = lambda *args: 1 / 0
+    assert call(f"/invoice/{new}")[0] == 500            # 예상 못 한 오류도 화면으로 답한다
+    app.PAGES["invoice"] = app.page_invoice = real
+    status, url, page = call("/process", invoice_id=new)  # 불일치 송장 + 모델 호출 실패
+    assert status == 200 and f"/invoice/{new}?m=" in url and "에이전트 호출에 실패했습니다" in page and app.state_of(new) is None
+    status, url, page = call("/process-all", x=1)       # 한 건이 실패해도 끝까지 가고 몇 건이 남았는지 알린다
+    assert status == 200 and "그대로 남았습니다" in page and url.split("?")[0].endswith("/")
+    tried = []                                          # 잇달아 두 번 실패하면 남은 건을 더 부르지 않는다
+    assert app.each_one([1, 2, 3, 4], lambda each: tried.append(each) or 1 / 0)[1].startswith(" 4건") and tried == [1, 2]
+    assert app.each_one([1, 2, 3], lambda each: 1 / (each != 2)) == ([1, 1], " 1건은 처리하지 못해 그대로 남았습니다(ZeroDivisionError). 다시 누르면 남은 건만 처리합니다.")
+    count = lambda: tools._rows("SELECT COUNT(*) AS n FROM receipts")[0]["n"]
+    before = count()
+    status, url, page = call("/receipt", po_id=po, po_line_id=line, received_date="2026-12-21", qty=10)
+    assert "입고를 등록했습니다" in page and f"/order/{po}?m=" in url
+    assert call(url.split(str(server.server_port))[1])[0] == 200 and count() == before + 1  # 새로 고침은 다시 등록하지 않는다
+    assert call("/nowhere", x=1)[0] == 404 and "처리하지 못했습니다" in call("/receipt", po_id=po, qty="x")[2]
+    server.shutdown()
 tools.DB_PATH = original
 
 results = app.SIM_DIR                                   # 시뮬레이션 화면: 결과 없음, 일부만 끝난 결과
