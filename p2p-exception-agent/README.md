@@ -104,3 +104,15 @@ cp env.example .env          # ANTHROPIC_API_KEY를 넣는다. 모델 없이 볼
 - 근거 채점의 두 번째 채점은 사람이 아니라 Claude Code가 했다.
 
 전체 목록과 다음 단계는 `decision-log.md` 7, 8번에 있다.
+
+## 문서 안내
+
+| 문서 | 내용 |
+|---|---|
+| `requirements.md` | 무엇을 만들고 어떤 원칙을 지키는지 |
+| `plan.md` | 단계별 진행 상태와 실행 방법 |
+| `decision-log.md` | 선택지와 고른 이유, 평가 설계와 결과(날짜순) |
+| `design-form.md` | 조사 에이전트의 회사 기준과 개발용 사례의 정답 |
+| `sourcing-form.md` | 발주 에이전트의 결정 기준 |
+| `human-grading.md` | 근거 채점에 쓴 채점지(`judge.py --sheet`가 만든다) |
+| `eval-form.md` | 평가 사례를 직접 쓰려던 초기 양식. 지금 평가 사례는 생성기(`eval_cases.py`)가 만든다 |
