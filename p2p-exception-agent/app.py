@@ -3,7 +3,7 @@
 구매에서 지급까지 한 바퀴를 흐름 순서로 보여 준다: 재고 → 구매 요청 → 발주 → 입고 → 송장 → 지급 예정.
   - 구매 요청: 발주 에이전트가 공급사를 골라 발주하거나 구매 담당자에게 넘긴다. 넘어온 요청은 담당자가 발주하거나 취소한다.
   - 발주서: 입고를 등록하고 공급사가 보낸 송장을 등록한다. 입고를 등록하면 그 발주서를 기다리던 보류 송장을 다시 검사한다.
-  - 송장: 규칙이 승인하거나 조사 에이전트가 조사한다. 넘어온 건은 담당자가 승인하거나 반려한다.
+  - 송장: 규칙이 승인하거나 조사 에이전트가 조사한다. 조사 에이전트의 승인은 검토 에이전트가 한 번 더 본다. 넘어온 건은 담당자가 승인하거나 반려한다.
 먼저 .venv/bin/python seed.py 로 p2p.db를 만든다.
 """
 import json
@@ -23,6 +23,7 @@ import anthropic
 
 import agent
 import purchasing
+import review as reviewer  # app.review는 담당자 결정 함수다
 import rules
 import run
 import sim_data
@@ -79,6 +80,16 @@ def day(text):
         raise ValueError(f"날짜는 2026-12-09처럼 적어야 합니다: {text!r}") from None
 
 
+def run_one(invoice_id, settings, client=None):
+    """송장 한 건을 처리한다. 조사 에이전트가 승인한 건은 검토 에이전트가 한 번 더 본다(decision-log.md 5-28, 5-29).
+
+    검토는 화면에만 있다. run.process는 평가와 시뮬레이션이 함께 쓰므로 그대로 둔다.
+    """
+    decided_by, result = run.process(invoice_id, settings, client)
+    if decided_by == "agent" and result["decision"] == "approve":
+        reviewer.after_approve(invoice_id, settings, rules.check(invoice_id, settings)["findings"], result, client)
+
+
 def reprocess(po_id, settings, client=None):
     """발주서를 기다리던 보류 송장을 다시 처리한다. (다시 처리한 송장, 실패한 송장)을 돌려준다."""
     waiting = tools._rows(
@@ -87,7 +98,7 @@ def reprocess(po_id, settings, client=None):
     again, failed = [], []
     for invoice_id in [row["invoice_id"] for row in waiting if state_of(row["invoice_id"]) == "hold"]:
         try:
-            run.process(invoice_id, settings, client)
+            run_one(invoice_id, settings, client)
             again.append(invoice_id)
         except Exception:  # noqa: BLE001  모델 호출 오류. 입고나 마감은 이미 저장됐으므로 실패로 뭉뚱그리지 않고 따로 알린다
             failed.append(invoice_id)
@@ -166,7 +177,7 @@ def each_one(todo, work):
 def process(invoice_id, settings, client=None):
     if state_of(invoice_id) not in (None, "hold"):  # 보류는 입고나 마감 뒤 재처리가 실패했을 때 다시 돌릴 수 있다
         raise ValueError(f"송장 {invoice_id}는 이미 처리됐습니다")
-    run.process(invoice_id, settings, client)
+    run_one(invoice_id, settings, client)
 
 
 # 화면 ----------------------------------------------------------------------

@@ -163,6 +163,17 @@ with tempfile.TemporaryDirectory() as folder:
     page = call("/pay", as_of="2027-12-31")[2]            # 지급 실행: 승인된 건이 지급 완료가 되고, 두 번 지급되지 않는다
     assert "지급 처리했습니다" in page and "지급 내역" in page and app.state_of(normal) == "paid"
     assert "지급 예정인 송장이 없습니다" in call("/pay", as_of="2027-12-31")[2] and "처리하지 못했습니다" in call("/pay", as_of="x")[2]
+    # 검토 에이전트: 조사 에이전트의 승인만 한 번 더 본다. 통과면 승인으로 남고, 넘기면 담당자 대기가 된다
+    def approve_then(verdict):
+        answer = NS(stop_reason="tool_use", content=[NS(type="tool_use", id="2", name="submit_review", input={"verdict": verdict, "reason": "맞대 봄"})])
+        first = fake("approve").messages.create  # 조회 한 번, 승인 제출 한 번
+        replies = iter([first(), first(), answer])
+        return NS(messages=NS(create=lambda **request: next(replies)))
+    left = [row["id"] for row in app.invoices() if row["state"] is None and rules.check(row["id"], settings)["result"] == "agent"
+            and row["total_amount"] <= settings["agent_approve_limit_won"]][:2]
+    for invoice_id, verdict, state in zip(left, ("pass", "escalate"), ("approve", "escalate"), strict=True):
+        app.process(invoice_id, settings, approve_then(verdict))
+        assert app.state_of(invoice_id) == state and "[검토 에이전트]" in app.page_invoice(invoice_id), (invoice_id, verdict)
     server.shutdown()
 tools.DB_PATH = original
 
