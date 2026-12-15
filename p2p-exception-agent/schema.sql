@@ -56,6 +56,13 @@ CREATE TABLE invoices (
     status       TEXT NOT NULL DEFAULT 'received'   -- received, paid, rejected(담당자가 반려)
 );
 
+-- 지급 실행 기록. 송장 한 건은 한 번만 지급된다. 과거 이력(기본 데이터)의 paid 송장은 여기 없다.
+-- invoices에 열을 더하지 않은 이유: 조회 도구가 돌려주는 송장 모양이 바뀌면 에이전트가 받는 자료가 달라진다.
+CREATE TABLE payments (
+    invoice_id TEXT PRIMARY KEY REFERENCES invoices(id),
+    paid_date  TEXT NOT NULL
+);
+
 -- 송장 한 장이 발주서 여러 건을 묶어 청구할 수 있다(po_line_id로 연결).
 CREATE TABLE invoice_lines (
     id         INTEGER PRIMARY KEY,

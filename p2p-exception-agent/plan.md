@@ -118,10 +118,10 @@
 설계와 판정 기준은 `decision-log.md` 5-28. `agent.py`, `tools.py`, `rules.py`, `run.process`는 건드리지 않는다.
 
 - [x] 설계와 판정 기준을 실행 전에 적고 커밋(5-28)
-- [ ] 지급 실행: `purchasing.py`의 지급 함수, `invoices.paid_date`, 화면의 기준일 칸과 지급 내역, 점검
-- [ ] 검토 에이전트 `review.py`와 점검(가짜 모델)
-- [ ] 평가 실행기 `evaluate_review.py`: 저장된 실행에서 223건을 만들고 코드의 단가 대조와 나란히 잰다. `--check`는 무료
-- [ ] 평가 실행(과금, 225회 안팎)과 결과 기록(5-29)
+- [x] 지급 실행(2026-12-15): `purchasing.pay_due`, `payments` 표(열 대신 표를 새로 만듦, 이유는 5-28), 화면의 기준일 칸과 지급 내역, 점검(`test_purchasing.py`, `test_app.py`)
+- [x] 검토 에이전트 `review.py`와 점검 `test_review.py`(가짜 모델). 지시문 지문 `82a60aed3ffa`
+- [x] 평가 실행기 `evaluate_review.py`: 저장된 실행에서 163건을 만들고 코드의 단가 대조와 나란히 잰다. `--check`는 무료
+- [ ] 평가 실행(과금, 163회)과 결과 기록(5-29)
 - [ ] 판정 기준을 채우면 화면 연결, `test_app.py` 보강
 - [ ] 지문과 `--check`로 기존 에이전트가 그대로인지 확인
 - [ ] README에서 바뀌어야 할 줄 목록을 사용자에게 전달(README는 사용자가 고친다)

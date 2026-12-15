@@ -1,4 +1,4 @@
-"""구매 쪽 규칙: 재고 점검 → 구매 요청, 입고 반영, 지급 예정.
+"""구매 쪽 규칙: 재고 점검 → 구매 요청, 입고 반영, 지급 예정, 지급 실행.
 
 여기는 모두 코드 규칙이다. 판단이 필요한 공급사 선정은 발주 에이전트가 맡는다.
 """
@@ -101,3 +101,24 @@ def payment_schedule():
     for row in rows:
         row["due"] = due_date(row["payment_terms"], row["invoice_date"])
     return sorted(rows, key=lambda row: (row["due"] is None, row["due"] or date.max, row["id"]))
+
+
+def pay_due(as_of):
+    """지급 예정일이 기준일(as_of)까지인 승인 송장을 지급 처리하고 그 송장 번호들을 돌려준다. 실제 송금은 하지 않는다.
+
+    지급 예정일을 계산하지 못한 건(모르는 지급 조건)은 건드리지 않는다. 지급된 건은 예정표에서 빠지므로 다시 지급되지 않는다.
+    """
+    due = [row["id"] for row in payment_schedule() if row["due"] and row["due"] <= as_of]
+    with closing(sqlite3.connect(tools.DB_PATH)) as db, db:
+        for invoice_id in due:
+            db.execute("INSERT INTO payments (invoice_id, paid_date) VALUES (?, ?)", (invoice_id, as_of.isoformat()))
+            db.execute("UPDATE invoices SET status = 'paid' WHERE id = ?", (invoice_id,))
+    return due
+
+
+def payments():
+    """지급한 송장 목록. 최근 지급이 위."""
+    return tools._rows(
+        """SELECT p.invoice_id AS id, p.paid_date, i.total_amount, s.name AS supplier_name
+           FROM payments p JOIN invoices i ON i.id = p.invoice_id JOIN suppliers s ON s.id = i.supplier_id
+           ORDER BY p.paid_date DESC, p.invoice_id""")

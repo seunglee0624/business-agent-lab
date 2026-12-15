@@ -40,5 +40,12 @@ with tempfile.TemporaryDirectory() as folder:
     schedule = purchasing.payment_schedule()
     assert [row["id"] for row in schedule] == ["INV-1001", "INV-1003"], schedule
     assert schedule[0]["due"] == date(2026, 11, 30) and schedule[1]["due"] == date(2026, 12, 14), schedule
+
+    # 지급 실행: 기준일까지 예정된 건만, 한 번만
+    assert purchasing.pay_due(date(2026, 11, 29)) == [] and purchasing.payments() == []
+    assert purchasing.pay_due(date(2026, 11, 30)) == ["INV-1001"]
+    assert [row["id"] for row in purchasing.payment_schedule()] == ["INV-1003"]
+    assert purchasing.pay_due(date(2027, 1, 1)) == ["INV-1003"] and purchasing.pay_due(date(2027, 1, 1)) == []
+    assert [(row["id"], row["paid_date"]) for row in purchasing.payments()] == [("INV-1003", "2027-01-01"), ("INV-1001", "2026-11-30")]
 tools.DB_PATH = original
 print("ok")

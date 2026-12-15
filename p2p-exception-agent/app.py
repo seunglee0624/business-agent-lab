@@ -30,7 +30,7 @@ import sourcing
 import tools
 
 LABEL = {"approve": "승인", "hold": "보류", "ask_supplier": "공급사 문의", "escalate": "담당자 대기", "reject": "반려",
-         None: "미처리", "paid": "과거 지급"}
+         None: "미처리", "paid": "지급 완료"}
 WHO = {"rule": "규칙", "agent": "에이전트", "human": "담당자"}
 REQUEST = {"open": "발주 대기", "ordered": "발주함", "escalated": "담당자 대기", "cancelled": "취소"}
 REQUEST_TAG = {"open": "None", "ordered": "approve", "escalated": "escalate", "cancelled": "reject"}
@@ -38,7 +38,7 @@ SOURCING = {"order": ("발주", "approve"), "escalate": ("담당자에게 넘김
 
 
 def invoices():
-    """송장마다 최신 결정을 붙인다. state는 최신 결정값, 결정이 없으면 None(미처리) 또는 'paid'(이미 지급된 과거 송장)."""
+    """송장마다 최신 결정을 붙인다. state는 지급됐으면 'paid', 아니면 최신 결정값, 결정이 없으면 None(미처리)."""
     rows = tools._rows(
         """SELECT i.id, i.invoice_no, i.invoice_date, i.total_amount, i.status, i.supplier_id, s.name AS supplier_name,
                   d.decision, d.decided_by, d.reason
@@ -47,7 +47,7 @@ def invoices():
            ORDER BY i.invoice_date, i.id"""
     )
     for row in rows:
-        row["state"] = row["decision"] or ("paid" if row["status"] == "paid" else None)
+        row["state"] = "paid" if row["status"] == "paid" else row["decision"]
     return rows
 
 
@@ -340,6 +340,11 @@ def page_index(message=""):
         f'<td>{escape(row["payment_terms"] or "")}</td><td>{row["due"] or "조건 확인 필요"}</td><td class="n">{won(row["total_amount"])}</td></tr>'
         for row in schedule
     )
+    paid_rows = "".join(
+        f'<tr><td><a href="/invoice/{escape(row["id"])}">{escape(row["id"])}</a></td><td>{escape(row["supplier_name"])}</td>'
+        f'<td>{escape(row["paid_date"])}</td><td class="n">{won(row["total_amount"])}</td></tr>'
+        for row in purchasing.payments()
+    )
     run_all = ('<form method="post" action="/process-all"><button>미처리 송장 모두 처리</button> '
                '<span class="sub">(불일치 건만 과금)</span></form>') if todo else ""
     body = (
@@ -364,8 +369,11 @@ def page_index(message=""):
         f"<h3>미처리</h3>{invoice_table(todo, '처리하지 않은 송장이 없습니다.')}{run_all}"
         '<h2 id="pay">4. 지급 예정</h2>'
         + (f'<p class="sub">승인됐고 아직 지급하지 않은 송장. 합계 {won(sum(row["total_amount"] for row in schedule))}.</p>'
-           f'<table><tr><th>송장</th><th>공급사</th><th>지급 조건</th><th>지급 예정일</th><th class="n">금액</th></tr>{pay_rows}</table>' if schedule
+           f'<table><tr><th>송장</th><th>공급사</th><th>지급 조건</th><th>지급 예정일</th><th class="n">금액</th></tr>{pay_rows}</table>'
+           '<form method="post" action="/pay"><p><label>기준일 <input type="date" name="as_of" value="' + date.today().isoformat() + '"></label> '
+           '<button>기준일까지 예정된 송장 지급</button> <span class="sub">지급 예정일이 기준일까지인 건을 지급 완료로 바꾼다(규칙, 실제 송금은 없음).</span></p></form>' if schedule
            else '<p class="empty">지급할 송장이 없습니다.</p>')
+        + (f'<h3>지급 내역</h3><table><tr><th>송장</th><th>공급사</th><th>지급일</th><th class="n">금액</th></tr>{paid_rows}</table>' if paid_rows else "")
         + '<h2 id="suppliers">5. 공급사별 예외 현황</h2>'
         + ('<p class="sub">송장의 처음 판단 기준.</p><table><tr><th>공급사</th><th class="n">처리한 송장</th>'
            '<th class="n">규칙이 결정</th><th class="n">에이전트로 넘어감</th><th>예외 비율</th><th class="n">공급사 문의</th>'
@@ -825,6 +833,9 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/check-stock":
             made = purchasing.create_requests(date.today(), purchasing.load_settings())
             return f"구매 요청 {len(made)}건을 만들었습니다." if made else "모자란 품목이 없습니다."
+        if self.path == "/pay":
+            paid = purchasing.pay_due(day(form.get("as_of", "")))
+            return f"송장 {len(paid)}건을 지급 처리했습니다." if paid else "기준일까지 지급 예정인 송장이 없습니다."
         if self.path == "/process-all":
             todo = [row["id"] for row in invoices() if row["state"] is None]
             done, failed = each_one(todo, lambda each: process(each, self.settings, self.client))

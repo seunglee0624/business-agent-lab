@@ -160,6 +160,9 @@ with tempfile.TemporaryDirectory() as folder:
     assert "입고를 등록했습니다" in page and f"/order/{po}?m=" in url
     assert call(url.split(str(server.server_port))[1])[0] == 200 and count() == before + 1  # 새로 고침은 다시 등록하지 않는다
     assert call("/nowhere", x=1)[0] == 404 and "처리하지 못했습니다" in call("/receipt", po_id=po, qty="x")[2]
+    page = call("/pay", as_of="2027-12-31")[2]            # 지급 실행: 승인된 건이 지급 완료가 되고, 두 번 지급되지 않는다
+    assert "지급 처리했습니다" in page and "지급 내역" in page and app.state_of(normal) == "paid"
+    assert "지급 예정인 송장이 없습니다" in call("/pay", as_of="2027-12-31")[2] and "처리하지 못했습니다" in call("/pay", as_of="x")[2]
     server.shutdown()
 tools.DB_PATH = original
 
