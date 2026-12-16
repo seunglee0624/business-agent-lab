@@ -245,7 +245,7 @@ a.card{text-decoration:none;display:block} a.card:hover{background:#232323;color
 """
 
 MENU = [("/", "현황"), ("/#stock", "1. 재고와 구매 요청"), ("/#orders", "2. 발주서와 입고"), ("/#invoices", "3. 송장"),
-        ("/#pay", "4. 지급 예정"), ("/#suppliers", "5. 공급사별 예외 현황"), ("/simulation", "시뮬레이션")]
+        ("/#pay", "4. 지급 예정"), ("/#suppliers", "5. 공급사별 예외 현황"), ("/simulation", "시뮬레이션"), ("/reviews", "검토 에이전트 평가")]
 
 
 # 양식을 보내면 응답이 올 때까지(에이전트는 10~20초) 단추를 잠가 두 번 누르지 못하게 한다.
@@ -253,6 +253,11 @@ MENU = [("/", "현황"), ("/#stock", "1. 재고와 구매 요청"), ("/#orders",
 WAIT_SCRIPT = ('<script>addEventListener("submit",e=>{if(e.submitter)e.submitter.textContent="처리 중…";'
                'setTimeout(()=>document.querySelectorAll("button").forEach(b=>b.disabled=true))});'
                'addEventListener("pageshow",e=>{if(e.persisted)location.reload()})</script>')
+
+
+def who(row):
+    """결정한 쪽의 이름. 검토 에이전트의 줄은 DB에 agent로 남으므로 머리말로 가린다."""
+    return "검토 에이전트" if (row["reason"] or "").startswith(reviewer.MARK) else WHO.get(row["decided_by"], "")
 
 
 def tag(state):
@@ -278,7 +283,7 @@ def invoice_table(rows, empty):
     body = "".join(
         f'<tr><td><a href="/invoice/{escape(row["id"])}">{escape(row["id"])}</a></td><td>{escape(row["supplier_name"])}</td>'
         f'<td>{escape(row["invoice_date"])}</td><td class="n">{won(row["total_amount"])}</td><td>{tag(row["state"])}</td>'
-        f'<td>{WHO.get(row["decided_by"], "")}</td><td>{escape((row["reason"] or "")[:90])}{"…" if len(row["reason"] or "") > 90 else ""}</td></tr>'
+        f'<td>{who(row)}</td><td>{escape((row["reason"] or "")[:90])}{"…" if len(row["reason"] or "") > 90 else ""}</td></tr>'
         for row in rows
     )
     return ('<table class="inv"><tr><th>송장</th><th>공급사</th><th>송장일</th><th class="n">합계</th><th>상태</th><th>결정한 쪽</th><th>근거</th></tr>'
@@ -348,7 +353,7 @@ def page_index(message=""):
     schedule = purchasing.payment_schedule()
     pay_rows = "".join(
         f'<tr><td><a href="/invoice/{escape(row["id"])}">{escape(row["id"])}</a></td><td>{escape(row["supplier_name"])}</td>'
-        f'<td>{escape(row["payment_terms"] or "")}</td><td>{row["due"] or "조건 확인 필요"}</td><td class="n">{won(row["total_amount"])}</td></tr>'
+        f'<td>{escape(row["payment_terms"] or "")}</td><td>{row["due"] or "조건 확인 필요"}{' <span class="tag hold">예정일 지남</span>' if row["due"] and row["due"] < date.today() else ""}</td><td class="n">{won(row["total_amount"])}</td></tr>'
         for row in schedule
     )
     paid_rows = "".join(
@@ -404,7 +409,7 @@ def trail_box(label, state, row):
     calls = json.loads(row["tool_calls"] or "[]")
     looked = "".join(f"<pre>{escape(call['tool'])}({escape(json.dumps(call['input'], ensure_ascii=False))})\n→ {escape(str(call['result']))}</pre>"
                      for call in calls)
-    return (f'<div class="box"><span class="tag {state}">{label}</span> <b>{WHO[row["decided_by"]]}</b> <span class="sub">{escape(row["created_at"])} (UTC)</span>'
+    return (f'<div class="box"><span class="tag {state}">{label}</span> <b>{who(row)}</b> <span class="sub">{escape(row["created_at"])} (UTC)</span>'
             f'<p class="reason">{escape(row["reason"])}</p>'
             + (f'<p><b>공급사 문의 초안</b></p><p class="reason">{escape(row["supplier_message"])}</p>' if row.get("supplier_message") else "")
             + (f"<details><summary>조회한 자료 {len(calls)}건</summary>{looked}</details>" if calls else "") + "</div>")
@@ -648,6 +653,45 @@ def sim_detail(key, label, data, scenario, mine):
     return out + "</table>"
 
 
+REVIEW_DIR = Path(__file__).resolve().parent / "eval_results"
+
+
+def page_reviews():
+    """저장된 검토 에이전트 평가(evaluate_review.py). 가장 최근의 3회 반복 결과를 보여 준다. 모델을 부르지 않는다."""
+    saved = [(path, json.loads(path.read_text(encoding="utf-8"))) for path in sorted(REVIEW_DIR.glob("review-*.json"))]
+    saved = [(path, data) for path, data in saved if "rounds" in data]  # 첫 평가(1회)는 모양이 달라 뺀다
+    if not saved:
+        return layout("검토 에이전트 평가", '<h1>검토 에이전트 평가</h1><p class="empty">저장된 결과가 없습니다. <code>.venv/bin/python evaluate_review.py</code>로 만듭니다(과금).</p>')
+    path, data = saved[-1]
+    items = data["items"]
+    name = lambda group: escape(re.sub(r"^(심음 )?[가나다]: ", "만든 것: ", group))  # noqa: E731  묶음의 가나다는 기록용 이름이다
+    blocked = lambda item: [each["verdict"] == "escalate" for each in item["reviews"]]  # noqa: E731
+    rows = ""
+    for group in dict.fromkeys(item["group"] for item in items):
+        mine = [item for item in items if item["group"] == group]
+        rows += (f'<tr><td>{name(group)}</td><td class="n">{len(mine)}</td><td class="n">{sum(item["price_code"] for item in mine)}</td><td class="n">{sum(item["wide_code"] for item in mine)}</td>'
+                 f'<td class="n">{" / ".join(str(sum(each)) for each in zip(*map(blocked, mine)))}</td></tr>')
+
+    def one(item):
+        looked = "".join(f"<pre>{escape(call['tool'])}({escape(json.dumps(call['input'], ensure_ascii=False))})\n→ {escape(str(call['result']))}</pre>" for call in item.get("tool_calls", []))
+        return (f'<details{" open" if item["group"] == "실제 잘못 승인" else ""}><summary>{name(item["group"])} · {escape(item["type"])} · {escape(item["id"])} · 3회 중 {sum(blocked(item))}회 넘김</summary>'
+                f'<p class="sub">규칙이 찾은 불일치: {escape("; ".join(item["findings"]))}</p>'
+                f'<div class="dash"><div class="box"><b>승인 근거</b><p class="reason">{escape(item["reason"])}</p></div>'
+                f'<div class="box"><b>검토 에이전트(1회차)</b> {tag("escalate" if blocked(item)[0] else "approve")}<p class="reason">{escape(item["reviews"][0]["reason"])}</p></div></div>{looked}</details>')
+
+    wrong = sorted((item for item in items if item["group"] != "올바른 승인"), key=lambda item: item["group"] != "실제 잘못 승인")
+    stopped = [item for item in items if item["group"] == "올바른 승인" and any(blocked(item))]
+    return layout("검토 에이전트 평가", (
+        '<h1>검토 에이전트 평가</h1>'
+        f'<p class="msg">저장된 평가 결과다({escape(path.name)}, {escape(data["model"])}, {data["rounds"]}회). 지금 모델을 부르지 않는다. '
+        '틀린 승인은 실제로 나온 1건을 빼고 모두 평가를 위해 만들어 넣은 것이다.</p>'
+        '<h2>담당자에게 넘긴 건수</h2><table><tr><th>묶음</th><th class="n">건수</th><th class="n">코드: 단가만</th><th class="n">코드: 수량·중복까지</th><th class="n">검토 에이전트(회차별)</th></tr>'
+        f'{rows}</table><p class="sub">올바른 승인은 넘기지 않을수록, 나머지는 넘길수록 좋다.</p>'
+        f'<details><summary>판정 기준과 결과</summary><pre>{escape(chr(10).join(data["summary"]))}</pre></details>'
+        + (f'<h2>잘못 막은 승인 {len(stopped)}건</h2>{"".join(map(one, stopped))}' if stopped else "")
+        + f'<h2>틀린 승인 {len(wrong)}건</h2>{"".join(map(one, wrong))}'))
+
+
 def page_simulation(chosen=0, detail=None):
     path = sim_file()
     if path is None:
@@ -764,6 +808,8 @@ class Handler(BaseHTTPRequestHandler):
             found = re.fullmatch(r"/(invoice|request|order)/([\w-]+)", path)
             if path == "/":
                 self.send(page_index(message))
+            elif path == "/reviews":
+                self.send(page_reviews())
             elif sim := re.fullmatch(r"/simulation(\?c=(\d)(&d=(\w+))?)?", self.path):
                 self.send(page_simulation(int(sim.group(2) or 0), sim.group(4)))
             elif found:

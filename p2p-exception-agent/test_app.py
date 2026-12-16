@@ -173,7 +173,7 @@ with tempfile.TemporaryDirectory() as folder:
             and row["total_amount"] <= settings["agent_approve_limit_won"]][:2]
     for invoice_id, verdict, state in zip(left, ("pass", "escalate"), ("approve", "escalate"), strict=True):
         app.process(invoice_id, settings, approve_then(verdict))
-        assert app.state_of(invoice_id) == state and "[검토 에이전트]" in app.page_invoice(invoice_id), (invoice_id, verdict)
+        assert app.state_of(invoice_id) == state and "<b>검토 에이전트</b>" in app.page_invoice(invoice_id), (invoice_id, verdict)
     server.shutdown()
 tools.DB_PATH = original
 
@@ -191,6 +191,19 @@ with tempfile.TemporaryDirectory() as folder:
     assert "<td>2일차</td>" in app.page_simulation(0, "stockout_days") and 'id="detail"' not in app.page_simulation(0, "없는것")
     assert "실행 2/12" in page and "모델 없이" in page and "다른 조건 (결과 없음)" in page and "<polyline" in page and "3건" in page and "같음" in page and page == app.page_simulation(1)
 app.SIM_DIR = results
+
+results = app.REVIEW_DIR                                # 검토 평가 화면: 결과 없음, 저장된 결과
+with tempfile.TemporaryDirectory() as folder:
+    app.REVIEW_DIR = Path(folder)
+    (app.REVIEW_DIR / "review-1.json").write_text('{"items": []}', encoding="utf-8")   # 첫 평가의 모양은 건너뛴다
+    assert "저장된 결과가 없습니다" in app.page_reviews()
+    item = lambda group, *verdicts: {"id": group, "group": group, "type": "유형", "price_code": False, "wide_code": True, "findings": ["차이"], "reason": "<b>근거",
+                                     "reviews": [{"verdict": each, "reason": "맞대 봄"} for each in verdicts]}
+    (app.REVIEW_DIR / "review-2.json").write_text(json.dumps({"rounds": 3, "model": "m", "summary": ["줄"], "items": [
+        item("올바른 승인", "pass", "escalate", "pass"), item("실제 잘못 승인", "escalate", "escalate", "pass")]}), encoding="utf-8")
+    page = app.page_reviews()
+    assert "0 / 1 / 0" in page and "1 / 1 / 0" in page and "잘못 막은 승인 1건" in page and "3회 중 2회 넘김" in page and "<b>근거" not in page
+app.REVIEW_DIR = results
 
 import simulate                                         # 실제 시뮬레이터가 남긴 기록으로 자세히 보기 화면을 만든다
 runs = [{"scenario": "기본", "arm": arm, "repeat": 1, **simulate.play("기본", arm, 1, True, days=14)} for arm in simulate.ARMS]

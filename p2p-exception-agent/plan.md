@@ -128,7 +128,7 @@
   - 첫 문단과 "두 에이전트 모두": 에이전트가 셋이 됐다. 과정에 "지급 실행"이 더해졌다
   - "목적과 사용자"의 에이전트 표: 검토 에이전트(`review.py`) 줄
   - 실행 방법: `test_*.py` 9개 → 10개, 무료 목록에 `evaluate_review.py --check`, 과금 목록에 `evaluate_review.py`
-  - "수용 기준별 결과": 검토 에이전트의 기준 셋과 결과, 코드의 단가 대조와 견준 줄
+  - "수용 기준별 결과": 검토 에이전트의 기준 셋과 결과(5-32의 3회 값), 수량·중복까지 보는 코드도 똑같이 잡았다는 줄
   - "작업 과정": 6번째 단계(검토 에이전트와 지급 실행)
   - 한계 "조회한 값을 잘못 읽은 승인을 막지 못한다": 화면에서는 검토 에이전트가 막는다로 바뀐다. 평가가 천장이고 심은 사례라는 한계를 함께 적는다
   - 한계 "다루지 못하는 것": 실제 송금, 부분 지급
@@ -138,9 +138,9 @@
 ### 13. 검토 에이전트 보강 (2026-12-16, 설계는 `decision-log.md` 5-31)
 
 - [x] 설계와 판정, 미달일 때의 처리를 실행 전에 적고 커밋
-- [ ] 넓힌 코드 확인, 조회가 빠진 승인 20건, 3회 반복(`review.py`, `evaluate_review.py`)
-- [ ] 평가 실행(과금, 549회)과 결과 기록(5-32)
-- [ ] 화면: 처리 이력의 검토 에이전트 표시, 저장된 평가 결과 화면
+- [x] 넓힌 코드 확인, 조회가 빠진 승인 20건, 3회 반복(`review.py`, `evaluate_review.py`)
+- [x] 평가 실행(2026-12-16, 549회)과 결과 기록(5-32): 기준 셋을 세 회차 모두 충족. 넓힌 코드 확인도 같은 결과라 "이 유형들은 코드로 충분하다"
+- [x] 화면: 처리 이력의 검토 에이전트 표시, 저장된 평가 결과 화면(`/reviews`), 지급 예정일이 지난 건 표시
 
 ## 제출 일정
 
@@ -168,6 +168,6 @@
 - `.venv/bin/python evaluate.py eval_cases`: 평가용 사례 28건. 과금된다.
 - `.venv/bin/python evaluate.py eval_cases_fix`: 지시문 고치기 실험용 사례 32건을 지금 지시문으로. `.venv/bin/python prompt_b.py eval_cases_fix`는 한 문장을 덧붙인 지시문으로 같은 평가를 돌린다(인자는 `evaluate.py`와 같다). 둘 다 과금된다.
 - `.venv/bin/python evaluate.py eval_cases_large`: 확대 평가 96건. 30분쯤 걸리고 과금된다.
-- `.venv/bin/python evaluate_review.py --check`: 검토 에이전트 평가 항목 163건을 만들고 코드의 단가 대조만 돌린다(무료). `--check`를 빼면 검토자를 163회 부른다(과금).
+- `.venv/bin/python evaluate_review.py --check`: 검토 에이전트 평가 항목 183건을 만들고 코드 확인 둘만 돌린다(무료). `--check`를 빼면 검토자를 549회 부른다(과금, 13분쯤).
 - `.venv/bin/python judge.py eval_results/파일.json`: 판단 근거를 LLM 채점자로 채점한다. `--dry`는 무료, `--sheet`는 직접 채점지, `--compare`는 비교.
 - `.venv/bin/python test_tools.py`, `test_agent.py`, `test_rules.py`, `test_judge.py`, `test_app.py`, `test_purchasing.py`, `test_sourcing.py`, `test_simulate.py`, `test_review.py`: 모델을 부르지 않는 점검. `test_app.py`는 실제 서버를 띄워 주고받는 점검도 한다.
