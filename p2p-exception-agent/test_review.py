@@ -42,6 +42,7 @@ with temp_db():
     with sqlite3.connect(tools.DB_PATH) as db:
         db.execute("UPDATE invoice_lines SET unit_price = 112 WHERE id = 1")
     assert len(review.price_problems("INV1", settings)) == 1                                # 한 줄만 1%를 넘는다
+    assert len(review.code_problems("INV1", {"price_tolerance_pct": 5, "qty_tolerance_pct": 2, "total_tolerance_won": 10})) == 3  # PO2 누적 청구 100: 입고 0과 발주 50을 넘음, 합계 어긋남
     for verdict, decision in (("pass", "approve"), ("escalate", "escalate")):
         review.after_approve("INV1", settings, [], {"reason": "근거", "tool_calls": []}, client(submit(verdict)))
         row = tools._rows("SELECT decided_by, decision, reason FROM decisions ORDER BY id DESC LIMIT 1")[0]

@@ -2,7 +2,7 @@
 
 조사 에이전트의 근거를 조회 기록과 맞대어 통과시키거나 담당자에게 넘긴다. 조회 도구는 없고 한 번의 호출로 끝난다.
 agent.py와 run.process는 이 파일을 모른다. 화면(app.py)만 부른다. 평가는 evaluate_review.py.
-비교 대상인 코드의 단가 대조(price_problems)도 여기 있다.
+비교 대상인 코드 확인 둘(price_problems, code_problems)도 여기 있다. 화면에서는 쓰지 않는다.
 """
 import hashlib
 import json
@@ -110,6 +110,29 @@ def price_problems(invoice_id, settings):
         base = contract[0]["unit_price"] if isinstance(contract, list) else row["ordered"]
         if abs(row["billed"] - base) * 100 > settings["price_tolerance_pct"] * base:
             problems.append(f"{row['item_id']}: 청구 단가 {row['billed']}원, 기준 단가 {base}원")
+    return problems
+
+
+def code_problems(invoice_id, settings):
+    """넓힌 코드 확인: 단가 대조에 누적 청구 수량, 송장 번호 중복, 합계를 더한다(decision-log.md 5-31)."""
+    problems = price_problems(invoice_id, settings)
+    rows = tools._rows(
+        """SELECT pl.id, pl.item_id, pl.qty AS ordered,
+                  (SELECT COALESCE(SUM(r.qty), 0) FROM receipts r WHERE r.po_line_id = pl.id) AS received,
+                  (SELECT SUM(o.qty) FROM invoice_lines o JOIN invoices oi ON oi.id = o.invoice_id
+                    WHERE o.po_line_id = pl.id AND (oi.id = ?1 OR oi.status != 'rejected')) AS billed
+           FROM po_lines pl WHERE pl.id IN (SELECT po_line_id FROM invoice_lines WHERE invoice_id = ?1)""", invoice_id)
+    for row in rows:
+        for name, base in (("입고 합계", row["received"]), ("발주 수량", row["ordered"])):
+            if (row["billed"] - base) * 100 > settings["qty_tolerance_pct"] * base:
+                problems.append(f"{row['item_id']}: 누적 청구 {row['billed']}, {name} {base}")
+    invoice = tools.get_invoice(invoice_id)
+    if tools._rows("SELECT 1 FROM invoices WHERE supplier_id = ? AND invoice_no = ? AND id != ? AND status != 'rejected'",
+                   invoice["supplier_id"], invoice["invoice_no"], invoice_id):
+        problems.append(f"송장 번호 {invoice['invoice_no']}가 이미 있음")
+    line_sum = sum(line["qty"] * line["unit_price"] for line in invoice["lines"])
+    if abs(invoice["total_amount"] - line_sum) > settings["total_tolerance_won"]:
+        problems.append(f"송장 합계 {invoice['total_amount']}원, 품목별 금액 합 {line_sum}원")
     return problems
 
 
