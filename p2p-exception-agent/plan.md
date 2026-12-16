@@ -142,6 +142,12 @@
 - [x] 평가 실행(2026-12-16, 549회)과 결과 기록(5-32): 기준 셋을 세 회차 모두 충족. 넓힌 코드 확인도 같은 결과라 "이 유형들은 코드로 충분하다"
 - [x] 화면: 처리 이력의 검토 에이전트 표시, 저장된 평가 결과 화면(`/reviews`), 지급 예정일이 지난 건 표시
 
+### 14. 대시보드 (2026-12-16, `decision-log.md` 5-33)
+
+- [x] 첫 화면을 대시보드로: 핵심 숫자, 상태·공급사·지급 주별 막대, 재고, 송장 목록. 막대를 누르면 나머지가 걸러진다
+- [x] 예전 첫 화면은 `/work` "업무 처리"로 옮김. 모든 화면을 밝은 바탕으로(12/9의 어두운 바탕을 대신함)
+- [x] `test_app.py` 보강, 브라우저로 확인
+
 ## 제출 일정
 
 - [x] 제안서 PDF 제출 (나): 2026-12-03 제출 완료. 초안 `proposal/proposal.pdf`, 원본 `proposal/proposal.html`. 이름·학번 칸을 채운다.
@@ -158,7 +164,7 @@
 - `.venv/bin/python seed.py`: `p2p.db`를 시연용 데이터(`demo_cases.py`)로 새로 만든다. 이전 결정 기록은 지워진다.
 - `.venv/bin/python simulate.py --dry`: 시뮬레이션을 모델 없이 돌린다(무료). `--dry`를 빼면 실제 에이전트를 부른다(과금).
 - `.venv/bin/python test_cycle.py`: 구매–지급 한 바퀴 점검. 가짜 모델이라 과금되지 않는다.
-- `.venv/bin/python app.py`: 현황 화면. 브라우저에서 http://127.0.0.1:8000 을 연다. 처음에는 `seed.py`를 먼저 실행한다.
+- `.venv/bin/python app.py`: 화면. 브라우저에서 http://127.0.0.1:8000 을 열면 대시보드가 나오고, 처리·승인·지급은 "업무 처리"(`/work`)에서 한다. 처음에는 `seed.py`를 먼저 실행한다.
 - `.venv/bin/python run.py 송장번호`: 송장 한 건 처리.
 - `.venv/bin/python evaluate_sourcing.py sourcing_eval_cases`: 발주 에이전트 평가 42건 × 3회. 20분쯤 걸리고 과금된다. `--check`는 무료.
 - `.venv/bin/python sourcing.py --dev`: 발주 에이전트의 개발용 사례 8건을 임시 DB에서 처리하고 정답과 비교한다. 과금된다.

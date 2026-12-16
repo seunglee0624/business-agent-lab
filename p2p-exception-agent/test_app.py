@@ -36,7 +36,10 @@ with tempfile.TemporaryDirectory() as folder:
     case = {c["case"]: c for c in dev_cases.CASES}
     held, normal = case["D05"]["invoices"][0][0], case["D01"]["invoices"][0][0]
 
-    assert "미처리 송장 모두 처리" in app.page_index()
+    data = json.loads(app.page_dashboard().split('id="data">')[1].split("</script>")[0])   # 대시보드가 받는 줄이 DB와 맞는다
+    assert {(row["id"], row["state"], row["amount"]) for row in data["rows"]} == {(row["id"], str(row["state"]), row["total_amount"]) for row in app.invoices()}
+    assert {row["id"]: row["due"] for row in data["rows"] if row["due"]} == {row["id"]: row["due"].isoformat() for row in app.purchasing.payment_schedule()}
+    assert "미처리 송장 모두 처리" in app.page_work()
     app.process(normal, settings)                       # 정상 건: 규칙이 승인, 모델을 부르지 않는다
     assert app.state_of(normal) == "approve" and raises(app.process, normal, settings)
 
@@ -89,9 +92,9 @@ with tempfile.TemporaryDirectory() as folder:
 
     page = app.page_invoice(held)
     assert "가짜 &lt;b&gt;근거&lt;/b&gt;" in page and "<b>근거</b>" not in page  # 모델이 쓴 글은 그대로 넣지 않는다
-    assert "조회한 자료 1건" in page and "공급사별 예외 현황" in app.page_index() and "담당자" in app.page_invoice(limit)
+    assert "조회한 자료 1건" in page and "공급사별 예외 현황" in app.page_work() and "담당자" in app.page_invoice(limit)
     assert raises(app.page_invoice, "INV-없음")
-    index = app.page_index()                            # 재고, 지급 예정이 첫 화면에 나온다
+    index = app.page_work()                            # 재고, 지급 예정이 첫 화면에 나온다
     assert "재고 점검" in index and "지급 예정일" in index and ">부족<" in index
 
     # 구매 요청 → 발주 에이전트(가짜) → 담당자 발주 → 발주서 화면 → 송장 등록
@@ -104,18 +107,18 @@ with tempfile.TemporaryDirectory() as folder:
 
     bolt, steel = purchasing.create_requests(app.date.today(), purchasing.load_settings())
     page = app.page_request(bolt)
-    assert "발주 에이전트에 맡기기" in page and "후보" in page and "PR-" in app.page_index()
+    assert "발주 에이전트에 맡기기" in page and "후보" in page and "PR-" in app.page_work()
     assert app.source(bolt, buyer("order", "S01"))["decision"] == "order" and raises(app.source, bolt)   # 두 번 맡길 수 없다
     page = app.page_request(bolt)
     assert "발주함" in page and "이력 &lt;i&gt;경고&lt;/i&gt;" in page and "조회한 자료 1건" in page and "맡기기" not in page
     app.source(steel, buyer("escalate", ""))
-    assert "구매 담당자 결정" in app.page_request(steel) and "넘어온 구매 요청" in app.page_index()
+    assert "구매 담당자 결정" in app.page_request(steel) and "넘어온 구매 요청" in app.page_work()
     app.sourcing.review(steel, "order", "S03", "일정 조정", app.date.today().isoformat())
     assert raises(app.page_request, "999") and raises(app.page_request, "x") and raises(app.page_order, "PO-없음")
 
     po = f"PO-R{bolt:03d}"
     line = tools.get_purchase_order(po)["lines"][0]["po_line_id"]
-    assert "송장 등록" in app.page_order(po) and po in app.page_index()                # 열린 발주서 목록에 나온다
+    assert "송장 등록" in app.page_order(po) and po in app.page_work()                # 열린 발주서 목록에 나온다
     assert raises(app.register, po, "A-1", "2026-12-20", {}) and raises(app.register, po, "A-1", "2026-12-20", {f"qty_{line}": "-3", f"price_{line}": "120"})
     assert raises(app.register, po, "A-1", "12/20", {f"qty_{line}": "10", f"price_{line}": "120"})
     new = app.register(po, "A-1", "2026-12-20", {f"qty_{line}": "5000", f"price_{line}": "120"})
@@ -142,7 +145,7 @@ with tempfile.TemporaryDirectory() as folder:
         except urllib.error.HTTPError as error:
             return error.code, error.url, error.read().decode()
 
-    assert call("/")[0] == 200 and call("/simulation")[0] == 200 and call("/invoice/INV-none")[0] == 404
+    assert call("/")[0] == 200 and call("/work")[0] == 200 and call("/simulation")[0] == 200 and call("/invoice/INV-none")[0] == 404
     real, app.page_invoice = app.PAGES["invoice"], None
     app.PAGES["invoice"] = lambda *args: 1 / 0
     assert call(f"/invoice/{new}")[0] == 500            # 예상 못 한 오류도 화면으로 답한다
@@ -150,7 +153,7 @@ with tempfile.TemporaryDirectory() as folder:
     status, url, page = call("/process", invoice_id=new)  # 불일치 송장 + 모델 호출 실패
     assert status == 200 and f"/invoice/{new}?m=" in url and "에이전트 호출에 실패했습니다" in page and app.state_of(new) is None
     status, url, page = call("/process-all", x=1)       # 한 건이 실패해도 끝까지 가고 몇 건이 남았는지 알린다
-    assert status == 200 and "그대로 남았습니다" in page and url.split("?")[0].endswith("/")
+    assert status == 200 and "그대로 남았습니다" in page and url.split("?")[0].endswith("/work")
     tried = []                                          # 잇달아 두 번 실패하면 남은 건을 더 부르지 않는다
     assert app.each_one([1, 2, 3, 4], lambda each: tried.append(each) or 1 / 0)[1].startswith(" 4건") and tried == [1, 2]
     assert app.each_one([1, 2, 3], lambda each: 1 / (each != 2)) == ([1, 1], " 1건은 처리하지 못해 그대로 남았습니다(ZeroDivisionError). 다시 누르면 남은 건만 처리합니다.")

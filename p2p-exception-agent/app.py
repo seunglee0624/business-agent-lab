@@ -12,7 +12,7 @@ import sqlite3
 import sys
 import threading
 from contextlib import closing
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 from statistics import mean, pstdev
 from html import escape
@@ -184,68 +184,82 @@ def process(invoice_id, settings, client=None):
 
 FONT_SHEET = "https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+KR:wght@400;500;600;700&display=swap"
 
-# 어두운 바탕, 왼쪽 메뉴, 둥근 판, 초록 강조. 글꼴을 못 받아 오면(인터넷 없음) 시스템 글꼴로 보인다.
+# 밝은 바탕, 왼쪽 메뉴, 흰 판, 초록 강조. 글꼴을 못 받아 오면(인터넷 없음) 시스템 글꼴로 보인다.
 STYLE = """
-html{color-scheme:dark}
-body{font-family:"IBM Plex Sans KR",system-ui,"Malgun Gothic",sans-serif;margin:0;background:#121212;color:#fff;line-height:1.5}
-nav{position:fixed;top:0;left:0;bottom:0;width:220px;background:#000;padding:22px 12px;box-sizing:border-box;overflow:auto}
-nav .brand{font-size:1.15rem;font-weight:800;padding:0 12px 16px;letter-spacing:-.02em} nav .brand span{color:#1ed760}
-nav a{display:block;padding:9px 12px;border-radius:6px;color:#b3b3b3;text-decoration:none;font-weight:600;font-size:.92rem}
-nav a:hover,nav a:focus-visible{color:#fff;background:#1f1f1f}
-main{margin-left:220px;padding:28px 32px 70px;min-height:100vh;box-sizing:border-box;background:linear-gradient(#1d3a2a,#121212 300px)}
+html{color-scheme:light}
+body{font-family:"IBM Plex Sans KR",system-ui,"Malgun Gothic",sans-serif;margin:0;background:#f3f2f1;color:#252423;line-height:1.5}
+nav{position:fixed;top:0;left:0;bottom:0;width:220px;background:#fff;border-right:1px solid #e1dfdd;padding:22px 12px;box-sizing:border-box;overflow:auto}
+nav .brand{font-size:1.15rem;font-weight:800;padding:0 12px 16px;letter-spacing:-.02em} nav .brand span{color:#0b7a3b}
+nav a{display:block;padding:9px 12px;border-radius:6px;color:#605e5c;text-decoration:none;font-weight:600;font-size:.92rem}
+nav a:hover,nav a:focus-visible{color:#252423;background:#edebe9}
+main{margin-left:220px;padding:28px 32px 70px;min-height:100vh;box-sizing:border-box}
 main>*{max-width:1120px}
 h1{font-size:2rem;font-weight:800;letter-spacing:-.03em;margin:0 0 6px} h2{font-size:1.3rem;font-weight:700;letter-spacing:-.02em;margin:36px 0 10px;scroll-margin-top:16px}
-h3{font-size:.95rem;margin:18px 0 6px;color:#b3b3b3}
-a{color:#fff} a:hover{color:#1ed760} .sub{color:#b3b3b3;font-size:.9rem}
-table{width:100%;border-collapse:collapse;background:#181818;font-size:.9rem;border-radius:8px;overflow:hidden}
-th,td{border-bottom:1px solid #2a2a2a;padding:9px 12px;text-align:left;vertical-align:top}
-tr:last-child td{border-bottom:0} tr:hover td{background:#232323}
-th{color:#b3b3b3;font-weight:600;font-size:.8rem} table.inv th,table.inv td:not(:last-child){white-space:nowrap} td.n,th.n{text-align:right;font-variant-numeric:tabular-nums}
+h3{font-size:.95rem;margin:18px 0 6px;color:#605e5c}
+a{color:#252423} a:hover{color:#0b7a3b} .sub{color:#605e5c;font-size:.9rem}
+table{width:100%;border-collapse:collapse;background:#fff;font-size:.9rem;border-radius:8px;overflow:hidden}
+th,td{border-bottom:1px solid #e1dfdd;padding:9px 12px;text-align:left;vertical-align:top}
+tr:last-child td{border-bottom:0} tr:hover td{background:#f5f4f3}
+th{color:#605e5c;font-weight:600;font-size:.8rem} table.inv th,table.inv td:not(:last-child){white-space:nowrap} td.n,th.n{text-align:right;font-variant-numeric:tabular-nums}
 .tag{display:inline-block;padding:2px 10px;border-radius:500px;font-size:.8rem;font-weight:700}
-.approve{color:#1ed760;background:#173524}.hold{color:#ffd166;background:#3a3010}.ask_supplier{color:#8ec1ff;background:#16283f}
-.escalate{color:#ff9a9a;background:#421c1c}.reject,.None,.paid{color:#c8c8c8;background:#2a2a2a}
+.approve{color:#0b5a2a;background:#dff3e4}.hold{color:#6b4e00;background:#fdf0c8}.ask_supplier{color:#0f4a96;background:#dcebfd}
+.escalate{color:#a4262c;background:#fbe3e4}.reject,.None,.paid{color:#4a4846;background:#e6e4e2}
 .cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px;margin:18px 0}
-.card{background:#181818;border-radius:8px;padding:14px 16px;color:#b3b3b3;font-size:.88rem;font-weight:600}
-.card b{display:block;font-size:2rem;font-weight:800;color:#fff;font-variant-numeric:tabular-nums} .card.due b{color:#1ed760}
+.card{background:#fff;border-radius:8px;padding:14px 16px;color:#605e5c;font-size:.88rem;font-weight:600}
+.card b{display:block;font-size:2rem;font-weight:800;color:#252423;font-variant-numeric:tabular-nums} .card.due b{color:#0b7a3b}
 .stock{position:relative;display:flex;gap:2px;height:14px;min-width:260px;margin:5px 0 14px}
-.stock i{display:block;height:100%;border-radius:4px;min-width:3px} .stock i.hand,.key.hand{background:#338ced}.stock i.order,.key.order{background:#e76624}.stock i.asked,.key.asked{background:#00a888}
-.stock u{position:absolute;top:-4px;bottom:-4px;width:2px;background:#fff;text-decoration:none}
-.stock u::after{content:"안전 재고";position:absolute;top:100%;left:50%;transform:translateX(-50%);font-size:.68rem;color:#b3b3b3;white-space:nowrap}
-.legend{font-size:.82rem;color:#b3b3b3;margin:0 0 8px} .key{display:inline-block;width:10px;height:10px;border-radius:2px;margin:0 5px 0 14px} .key.safe{background:#fff;width:2px;height:12px;vertical-align:-2px}
-.bar{display:inline-block;height:.6em;background:#ff9a9a;border-radius:500px;margin-right:8px;vertical-align:baseline}
-.box{background:#181818;border-radius:8px;padding:14px 18px;margin:10px 0}
-.reason{white-space:pre-wrap} pre{white-space:pre-wrap;word-break:break-all;font-size:.8rem;background:#0a0a0a;padding:10px;margin:6px 0;border-radius:6px;color:#d0d0d0}
-form.inline{display:inline} label{display:block;margin:8px 0 3px;font-size:.85rem;font-weight:600;color:#b3b3b3}
-input,textarea,select,button{font:inherit} input,textarea,select{padding:7px 10px;background:#2a2a2a;color:#fff;border:1px solid #535353;border-radius:6px}
+.stock i{display:block;height:100%;border-radius:4px;min-width:3px} .stock i.hand,.key.hand{background:#257de0}.stock i.order,.key.order{background:#f47230}.stock i.asked,.key.asked{background:#00b894}
+.stock u{position:absolute;top:-4px;bottom:-4px;width:2px;background:#252423;text-decoration:none}
+.stock u::after{content:"안전 재고";position:absolute;top:100%;left:50%;transform:translateX(-50%);font-size:.68rem;color:#605e5c;white-space:nowrap}
+.legend{font-size:.82rem;color:#605e5c;margin:0 0 8px} .key{display:inline-block;width:10px;height:10px;border-radius:2px;margin:0 5px 0 14px} .key.safe{background:#252423;width:2px;height:12px;vertical-align:-2px}
+.bar{display:inline-block;height:.6em;background:#257de0;border-radius:500px;margin-right:8px;vertical-align:baseline}
+.box{background:#fff;border-radius:8px;padding:14px 18px;margin:10px 0}
+.reason{white-space:pre-wrap} pre{white-space:pre-wrap;word-break:break-all;font-size:.8rem;background:#f5f4f3;padding:10px;margin:6px 0;border-radius:6px;color:#323130}
+form.inline{display:inline} label{display:block;margin:8px 0 3px;font-size:.85rem;font-weight:600;color:#605e5c}
+input,textarea,select,button{font:inherit} input,textarea,select{padding:7px 10px;background:#fff;color:#252423;border:1px solid #8a8886;border-radius:6px}
 textarea{width:100%;box-sizing:border-box}
-button{cursor:pointer;padding:8px 20px;border:1px solid #7c7c7c;background:transparent;color:#fff;border-radius:500px;font-weight:700}
-button:hover{border-color:#fff} button.go{background:#1ed760;color:#000;border-color:#1ed760} button.go:hover{background:#3be477}
-button.no{background:#c0392b;color:#fff;border-color:#c0392b} button:disabled{opacity:.5;cursor:wait}
-:focus-visible{outline:2px solid #fff;outline-offset:2px}
-.msg{background:#1f1f1f;border-left:4px solid #1ed760;border-radius:6px;padding:10px 14px;margin:0 0 16px}
-.empty{color:#b3b3b3;padding:8px 0}
-.key.a0{background:#338ced}.key.a1{background:#e76624} .card small{font-weight:400} .card small .key{margin-left:0} .pair{white-space:nowrap;margin-right:8px}
+button{cursor:pointer;padding:8px 20px;border:1px solid #605e5c;background:#fff;color:#252423;border-radius:500px;font-weight:700}
+button:hover{border-color:#252423;background:#edebe9} button.go{background:#0b7a3b;color:#fff;border-color:#0b7a3b} button.go:hover{background:#096330}
+button.no{background:#c0392b;color:#fff;border-color:#c0392b} button.no:hover{background:#a03024} button:disabled{opacity:.5;cursor:wait}
+:focus-visible{outline:2px solid #252423;outline-offset:2px}
+.msg{background:#fff;border-left:4px solid #0b7a3b;border-radius:6px;padding:10px 14px;margin:0 0 16px}
+.empty{color:#605e5c;padding:8px 0}
+.key.a0{background:#257de0}.key.a1{background:#f47230} .card small{font-weight:400} .card small .key{margin-left:0} .pair{white-space:nowrap;margin-right:8px}
 .cards.wide{grid-template-columns:repeat(auto-fill,minmax(180px,1fr));margin:12px 0 6px}
-.tabs{display:flex;gap:8px;flex-wrap:wrap;margin:0} .tabs a,.tabs span{padding:6px 16px;border-radius:500px;background:#2a2a2a;text-decoration:none;font-weight:600;font-size:.88rem}
-.tabs span{color:#7c7c7c} .tabs a[aria-current]{background:#fff;color:#000}
-.dash{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px;align-items:start} .dash figure{margin:0 0 12px;background:#181818;border-radius:8px;padding:12px 14px}
-figcaption{font-size:.9rem;font-weight:700;margin-bottom:6px} figcaption small{font-weight:400;color:#b3b3b3;margin-left:6px}
-.cmp{display:grid;grid-template-columns:6em 1fr;gap:3px 10px;align-items:center;font-size:.85rem;color:#b3b3b3} .cmp span{white-space:nowrap} .cmp small{color:#8a8a8a}
+.tabs{display:flex;gap:8px;flex-wrap:wrap;margin:0} .tabs a,.tabs span{padding:6px 16px;border-radius:500px;background:#e6e4e2;text-decoration:none;font-weight:600;font-size:.88rem}
+.tabs span{color:#605e5c} .tabs a[aria-current]{background:#252423;color:#fff}
+.dash{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px;align-items:start} .dash figure{margin:0 0 12px;background:#fff;border-radius:8px;padding:12px 14px}
+figcaption{font-size:.9rem;font-weight:700;margin-bottom:6px} figcaption small{font-weight:400;color:#605e5c;margin-left:6px}
+.cmp{display:grid;grid-template-columns:6em 1fr;gap:3px 10px;align-items:center;font-size:.85rem;color:#605e5c} .cmp span{white-space:nowrap} .cmp small{color:#605e5c}
 .cmp i,td.cmpcell i{display:inline-block;height:12px;border-radius:0 4px 4px 0;margin-right:8px;vertical-align:-1px}
-.cmp .grp{grid-column:1/-1;font-weight:600;margin-top:6px} .cmp .grp.on{color:#fff} .cmp .grp.on::after{content:" ← 지금 보는 조건";color:#1ed760;font-weight:400}
+.cmp .grp{grid-column:1/-1;font-weight:600;margin-top:6px} .cmp .grp.on{color:#252423} .cmp .grp.on::after{content:" ← 지금 보는 조건";color:#0b7a3b;font-weight:400}
 .dash table{font-size:.82rem} .dash th,.dash td{padding:4px 8px;white-space:nowrap} td.cmpcell{width:26%}
 .charts{display:grid;grid-template-columns:1fr 1fr;gap:4px 12px} .charts figure{margin:0;padding:0} .charts figcaption{font-size:.8rem;font-weight:600;margin:0}
-.charts svg{width:100%;height:auto;display:block} .charts text{fill:#b3b3b3;font-size:10px} .charts rect{fill:transparent} .charts rect:hover{fill:#ffffff14}
+.charts svg{width:100%;height:auto;display:block} .charts text{fill:#605e5c;font-size:10px} .charts rect{fill:transparent} .charts rect:hover{fill:#00000010}
 main details table{margin-top:10px}
-a.card{text-decoration:none;display:block} a.card:hover{background:#232323;color:#b3b3b3} a.card.on{outline:2px solid #1ed760}
-#detail{margin:12px 0;scroll-margin-top:12px} #detail h2{margin:0 0 4px} #detail h2 small{font-size:.8rem;font-weight:400;color:#b3b3b3;margin-left:8px}
-#detail table{background:#121212;font-size:.82rem} #detail details>summary{margin:0;font-size:.85rem;font-weight:600} #detail>details>summary{margin-top:14px}
-#detail td:not(.wrap),#detail th{white-space:nowrap} td.wrap{white-space:normal} #detail tr:has(+tr.more) td{border-bottom:0;padding-bottom:2px} tr.more td{padding-top:0} td small{color:#b3b3b3}
+a.card{text-decoration:none;display:block} a.card:hover{background:#f5f4f3;color:#605e5c} a.card.on{outline:2px solid #0b7a3b}
+#detail{margin:12px 0;scroll-margin-top:12px} #detail h2{margin:0 0 4px} #detail h2 small{font-size:.8rem;font-weight:400;color:#605e5c;margin-left:8px}
+#detail table{background:#faf9f8;font-size:.82rem} #detail details>summary{margin:0;font-size:.85rem;font-weight:600} #detail>details>summary{margin-top:14px}
+#detail td:not(.wrap),#detail th{white-space:nowrap} td.wrap{white-space:normal} #detail tr:has(+tr.more) td{border-bottom:0;padding-bottom:2px} tr.more td{padding-top:0} td small{color:#605e5c}
 @media(max-width:820px){.dash{grid-template-columns:1fr}nav{position:static;width:auto;padding:12px}nav a{display:inline-block}main{margin-left:0;padding:20px 16px 60px}}
+main.wide{padding-top:16px;padding-bottom:16px} .wide h1{font-size:1.5rem} .wide>*{max-width:none} .wide>.sub{margin:0 0 10px} .board{display:grid;grid-template-columns:repeat(15,minmax(0,1fr));gap:12px}
+.board>section{background:#fff;border:1px solid #e1dfdd;border-radius:6px;padding:12px 14px;grid-column:span 5;min-width:0} .board>.kpi{grid-column:span 3} .board>.list{grid-column:span 9} .board>.items{grid-column:span 6}
+.board h2{font-size:.9rem;margin:0 0 8px;letter-spacing:0} .board h2 small{font-weight:400;color:#605e5c;margin-left:6px}
+.kpi b{display:block;font-size:1.7rem;font-weight:700;line-height:1.25} .kpi span,.kpi small{color:#605e5c;font-size:.82rem} .kpi span{font-weight:600}
+.slicers{display:flex;gap:12px;align-items:end;flex-wrap:wrap;margin:0 0 12px} .slicers label{margin:0} .slicers select{display:block;min-width:130px;margin-top:3px} .slicers output{color:#605e5c;font-size:.85rem;padding-bottom:8px}
+.slicers button{border-radius:6px;padding:7px 14px}
+.row{display:grid;grid-template-columns:6.5em 1fr;gap:8px;align-items:center;width:100%;height:26px;padding:0 4px;border:0;border-radius:4px;background:none;font-weight:400;font-size:.85rem;text-align:left}
+.row>span:last-child{display:flex;align-items:center;gap:6px;font-variant-numeric:tabular-nums} .row i{height:14px;border-radius:0 4px 4px 0;background:#257de0;max-width:calc(100% - 4em)}
+.cols{display:flex;align-items:end;gap:2px;height:182px} .cols button{flex:1;max-width:60px;min-width:0;height:100%;display:flex;flex-direction:column;justify-content:end;align-items:center;padding:0;border:0;border-radius:4px;background:none;font-weight:400;font-size:.72rem;white-space:nowrap}
+.cols i{width:min(24px,80%);background:#257de0;border-radius:4px 4px 0 0} .cols em{font-style:normal;color:#605e5c;border-top:1px solid #c8c6c4;width:100%;text-align:center;padding-top:3px}
+.row:hover,.cols button:hover{background:#f3f2f1} .off i{opacity:.3} [aria-pressed=true]{font-weight:700}
+.scroll{overflow:auto;height:264px} .scroll th{position:sticky;top:0;background:#fff} .board table{font-size:.83rem;border-radius:0} .board td,.board th{padding:6px 8px} .items .stock{min-width:150px}
+#tip{position:fixed;z-index:9;pointer-events:none;background:#252423;color:#fff;border-radius:6px;padding:7px 10px;font-size:.82rem;white-space:pre-line;max-width:260px}
+@media(max-width:1100px){.board>section,.board>.list,.board>.items{grid-column:1/-1}.board>.kpi{grid-column:span 5}} @media(max-width:560px){.board>.kpi{grid-column:1/-1}}
 """
 
-MENU = [("/", "현황"), ("/#stock", "1. 재고와 구매 요청"), ("/#orders", "2. 발주서와 입고"), ("/#invoices", "3. 송장"),
-        ("/#pay", "4. 지급 예정"), ("/#suppliers", "5. 공급사별 예외 현황"), ("/simulation", "시뮬레이션"), ("/reviews", "검토 에이전트 평가")]
+MENU = [("/", "대시보드"), ("/work", "업무 처리"), ("/work#stock", "1. 재고와 구매 요청"), ("/work#orders", "2. 발주서와 입고"), ("/work#invoices", "3. 송장"),
+        ("/work#pay", "4. 지급 예정"), ("/work#suppliers", "5. 공급사별 예외 현황"), ("/simulation", "시뮬레이션"), ("/reviews", "검토 에이전트 평가")]
 
 
 # 양식을 보내면 응답이 올 때까지(에이전트는 10~20초) 단추를 잠가 두 번 누르지 못하게 한다.
@@ -268,13 +282,13 @@ def won(amount):
     return f"{amount:,}원"
 
 
-def layout(title, body, message=""):
+def layout(title, body, message="", wide=False):
     note = f'<p class="msg" role="status">{escape(message)}</p>' if message else ""
     menu = "".join(f'<a href="{href}">{label}</a>' for href, label in MENU)
     return (f'<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
             f'<title>{escape(title)}</title><link rel="stylesheet" href="{FONT_SHEET}"><style>{STYLE}</style></head><body>'
             f'<nav aria-label="메뉴"><div class="brand">구매<span>–</span>지급</div>{menu}</nav>'
-            f"<main>{note}{body}</main>{WAIT_SCRIPT}</body></html>")
+            f"<main{' class=\"wide\"' if wide else ''}>{note}{body}</main>{WAIT_SCRIPT}</body></html>")
 
 
 def invoice_table(rows, empty):
@@ -290,7 +304,114 @@ def invoice_table(rows, empty):
             f"{body}</table>")
 
 
-def page_index(message=""):
+def stock_bar(row):
+    """재고·발주 잔량·요청 중을 이어 붙인 막대와 안전 재고 선. 품목마다 단위가 달라 길이는 그 품목 안에서의 비율이다."""
+    scale = max(row["on_hand"] + row["on_order"] + row["requested"], row["safety_stock"] * 1.25, 1)
+    parts = "".join(f'<i class="{kind}" style="width:{100 * row[key] / scale:.1f}%" title="{label} {row[key]:,} {escape(row["unit"])}"></i>'
+                    for kind, key, label in (("hand", "on_hand", "재고"), ("order", "on_order", "발주 잔량"), ("asked", "requested", "요청 중")) if row[key])
+    return (f'<div class="stock" role="img" aria-label="재고 {row["on_hand"]:,}, 발주 잔량 {row["on_order"]:,}, 요청 중 {row["requested"]:,}, 안전 재고 {row["safety_stock"]:,}">'
+            f'{parts}<u style="left:{100 * row["safety_stock"] / scale:.1f}%" title="안전 재고 {row["safety_stock"]:,} {escape(row["unit"])}"></u></div>')
+
+
+# 막대를 누르거나 위의 목록에서 고르면 나머지가 그 조건으로 걸러진다. 누른 그림은 제 조건을 빼고 세어 다른 막대도 남는다.
+# 고른 조건은 주소의 # 뒤에 남아, 송장 화면에 갔다가 뒤로 와도 그대로다.
+DASH_SCRIPT = """<script>
+const {rows, states} = JSON.parse(document.getElementById("data").textContent), $ = id => document.getElementById(id), tip = $("tip");
+const pick = Object.fromEntries(new URLSearchParams(location.hash.slice(1)));
+const el = (tag, text, cls) => { const e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; return e; };
+const won = n => n.toLocaleString() + "원", man = n => Math.round(n / 1e4).toLocaleString() + "만";
+const sum = list => list.reduce((total, row) => total + row.amount, 0);
+const slice = skip => rows.filter(row => Object.entries(pick).every(([key, value]) => key === skip || row[key] === value));
+const exceptions = list => { const done = list.filter(row => row.first); return [done.filter(row => row.first === "agent").length, done.length]; };
+function toggle(key, value) { if (!value || pick[key] === value) delete pick[key]; else pick[key] = value; tip.hidden = true; draw(); }
+function mark(key, value, cls, text) {
+  const b = el("button", null, cls + (pick[key] && pick[key] !== value ? " off" : ""));
+  b.type = "button"; b.dataset.mark = key + value; b.setAttribute("aria-pressed", pick[key] === value); b.setAttribute("aria-label", text.replace("\\n", ", "));
+  b.onclick = () => { toggle(key, value); document.querySelector(`[data-mark="${CSS.escape(key + value)}"]`)?.focus({preventScroll: true}); tip.hidden = true; };
+  const show = (x, y) => { tip.textContent = text; tip.hidden = false; tip.style.left = Math.min(x + 14, innerWidth - tip.offsetWidth - 8) + "px"; tip.style.top = Math.min(y + 14, innerHeight - tip.offsetHeight - 8) + "px"; };
+  b.onpointermove = e => show(e.clientX, e.clientY); b.onfocus = () => { const box = b.getBoundingClientRect(); show(box.left, box.bottom); }; b.onpointerleave = b.onblur = () => tip.hidden = true;
+  return b;
+}
+function bars(id, key, list) {  // list: [값, 이름, 길이(0~1), 막대 끝 글, 설명]
+  $(id).replaceChildren(...list.map(([value, name, size, label, text]) => {
+    const b = mark(key, value, "row", text), track = el("span"), bar = el("i");
+    bar.style.width = 100 * size + "%"; track.append(bar, label); b.append(el("span", name), track); return b;
+  }));
+}
+function draw() {
+  for (const key of ["supplier", "month", "state"]) $(key).value = pick[key] || "";
+  history.replaceState(null, "", "#" + new URLSearchParams(pick));
+  const now = slice(), due = now.filter(row => row.due), count = state => now.filter(row => row.state === state);
+  const [bad, done] = exceptions(now), waiting = count("escalate");
+  $("count").textContent = `송장 ${now.length}건` + (pick.week ? ` · 지급 예정 ${pick.week} 주` : "");
+  const kpi = (id, value, note) => { $(id).querySelector("b").textContent = value; $(id).querySelector("small").textContent = note; };
+  kpi("k1", man(sum(now)) + "원", `${now.length}건`);
+  kpi("k2", count("None").length + "건", man(sum(count("None"))) + "원");
+  kpi("k3", waiting.length + "건", man(sum(waiting)) + "원");
+  kpi("k4", done ? Math.round(100 * bad / done) + "%" : "–", `처리한 ${done}건 중 ${bad}건`);
+  kpi("k5", man(sum(due)) + "원", `${due.length}건`);
+  let list = slice("state"), top = Math.max(1, ...states.map(([state]) => list.filter(row => row.state === state).length));
+  bars("by-state", "state", states.map(([state, name]) => { const mine = list.filter(row => row.state === state); return [state, name, mine.length / top, mine.length, `${name} ${mine.length}건\\n${won(sum(mine))}`]; }));
+  list = slice("supplier");
+  bars("by-supplier", "supplier", [...new Set(rows.map(row => row.supplier))].map(name => {
+    const [bad, done] = exceptions(list.filter(row => row.supplier === name)), rate = done ? bad / done : 0;
+    return [name, name, rate, done ? Math.round(100 * rate) + "%" : "처리 없음", `${name}\\n처리한 ${done}건 중 예외 ${bad}건`];
+  }));
+  list = slice("week").filter(row => row.due);
+  const weeks = [];
+  if (list.length) for (let day = new Date(list.map(row => row.week).sort()[0]), end = list.map(row => row.week).sort().pop(); ; day.setUTCDate(day.getUTCDate() + 7)) { weeks.push(day.toISOString().slice(0, 10)); if (weeks.at(-1) >= end) break; }
+  const high = Math.max(1, ...weeks.map(week => sum(list.filter(row => row.week === week))));
+  $("by-week").replaceChildren(...weeks.map(week => {
+    const mine = list.filter(row => row.week === week), total = sum(mine), b = mark("week", week, "", `${week} 주\\n${won(total)}, ${mine.length}건`), bar = el("i");
+    bar.style.height = 140 * total / high + "px"; b.append(total ? man(total) : "", bar, el("em", week.slice(5).replace("-", "/"))); return b;
+  }));
+  if (!weeks.length) $("by-week").append(el("p", "지급할 송장이 없습니다. 송장이 승인되면 나타납니다.", "empty"));
+  $("rows").replaceChildren(...now.map(row => {
+    const tr = el("tr"), link = el("a", row.id), id = el("td"), state = el("td"); link.href = "/invoice/" + row.id; id.append(link);
+    state.append(el("span", Object.fromEntries(states)[row.state], "tag " + row.state));
+    tr.append(id, el("td", row.supplier), el("td", row.date), el("td", won(row.amount), "n"), state, el("td", row.due || "")); return tr;
+  }));
+  if (!now.length) { const td = el("td", "조건에 맞는 송장이 없습니다."); td.colSpan = 6; const tr = el("tr"); tr.append(td); $("rows").append(tr); }
+}
+for (const key of ["supplier", "month", "state"]) $(key).onchange = e => { delete pick[key]; toggle(key, e.target.value); };
+$("reset").onclick = () => { for (const key in pick) delete pick[key]; draw(); };
+draw();
+</script>"""
+
+
+def page_dashboard():
+    """송장을 한눈에 보는 첫 화면. 거르고 세는 일은 화면의 스크립트가 하고, 여기서는 송장마다 한 줄씩 넘긴다."""
+    due = {row["id"]: row["due"] for row in purchasing.payment_schedule()}
+    first = {row["invoice_id"]: row["decided_by"] for row in tools._rows("SELECT invoice_id, decided_by FROM decisions WHERE id IN (SELECT MIN(id) FROM decisions GROUP BY invoice_id)")}
+    rows = [{"id": row["id"], "supplier": row["supplier_name"], "date": row["invoice_date"], "month": row["invoice_date"][:7], "state": str(row["state"]),
+             "amount": row["total_amount"], "first": first.get(row["id"]),
+             "due": day and day.isoformat(), "week": day and (day - timedelta(days=day.weekday())).isoformat()}
+            for row in reversed(invoices()) for day in [due.get(row["id"])]]
+    states = [(str(state), LABEL[state]) for state in (None, "escalate", "hold", "ask_supplier", "approve", "paid", "reject")]
+    data = json.dumps({"rows": rows, "states": states}, ensure_ascii=False).replace("<", "\\u003c")   # </script>가 든 값이 화면을 깨지 않게
+    choose = lambda key, label, options: (f'<label>{label}<select id="{key}"><option value="">전체</option>'  # noqa: E731
+                                          + "".join(f'<option value="{escape(value)}">{escape(name)}</option>' for value, name in options) + "</select></label>")
+    same = lambda key: [(value, value) for value in sorted({row[key] for row in rows})]  # noqa: E731
+    kpis = "".join(f'<section class="kpi" id="k{n}"><span>{label}</span><b></b><small></small></section>'
+                   for n, label in enumerate(("송장 금액", "미처리 송장", "담당자 대기", "예외 비율", "지급 예정액"), 1))
+    stock = "".join(f'<tr><td>{escape(row["part_no"])} {escape(row["name"])}</td><td>{stock_bar(row)}</td><td>{"<span class=\"tag escalate\">부족</span>" if row["short"] else ""}</td></tr>'
+                    for row in purchasing.stock_status())
+    return layout("구매–지급 대시보드", (
+        '<h1>구매–지급 대시보드</h1><p class="sub">가상 데이터. 막대를 누르면 나머지가 그 조건으로 걸러지고, 다시 누르면 풀린다.</p>'
+        f'<div class="slicers">{choose("supplier", "공급사", same("supplier"))}{choose("month", "송장월", same("month"))}{choose("state", "상태", states)}'
+        '<button type="button" id="reset">초기화</button><output id="count"></output></div>'
+        f'<div class="board">{kpis}'
+        '<section><h2>상태별 송장 <small>건수</small></h2><div id="by-state"></div></section>'
+        '<section><h2>공급사별 예외 비율 <small>처리한 송장 중 에이전트로 넘어간 비율</small></h2><div id="by-supplier"></div></section>'
+        '<section><h2>주별 지급 예정액 <small>원, 월요일 기준</small></h2><div id="by-week" class="cols"></div></section>'
+        '<section class="items"><h2>재고 <small>위의 조건을 따르지 않음</small></h2><p class="legend"><span class="key hand" style="margin-left:0"></span>재고<span class="key order"></span>발주 잔량'
+        f'<span class="key asked"></span>요청 중<span class="key safe"></span>안전 재고</p><table>{stock}</table></section>'
+        '<section class="list"><h2>송장 <small>누르면 상세 화면</small></h2><div class="scroll" tabindex="0"><table><thead><tr><th>송장</th><th>공급사</th><th>송장일</th><th class="n">합계</th><th>상태</th><th>지급 예정일</th></tr></thead>'
+        '<tbody id="rows"></tbody></table></div></section></div>'
+        f'<div id="tip" role="status" hidden></div><script type="application/json" id="data">{data}</script>{DASH_SCRIPT}'), wide=True)
+
+
+def page_work(message=""):
     rows = invoices()
     by = lambda state: [row for row in rows if row["state"] == state]  # noqa: E731
     requests = tools._rows(
@@ -317,14 +438,6 @@ def page_index(message=""):
         for row in suppliers
     )
     todo = by(None)
-    def stock_bar(row):
-        """재고·발주 잔량·요청 중을 이어 붙인 막대와 안전 재고 선. 품목마다 단위가 달라 길이는 그 품목 안에서의 비율이다."""
-        scale = max(row["on_hand"] + row["on_order"] + row["requested"], row["safety_stock"] * 1.25, 1)
-        parts = "".join(f'<i class="{kind}" style="width:{100 * row[key] / scale:.1f}%" title="{label} {row[key]:,} {escape(row["unit"])}"></i>'
-                        for kind, key, label in (("hand", "on_hand", "재고"), ("order", "on_order", "발주 잔량"), ("asked", "requested", "요청 중")) if row[key])
-        return (f'<div class="stock" role="img" aria-label="재고 {row["on_hand"]:,}, 발주 잔량 {row["on_order"]:,}, 요청 중 {row["requested"]:,}, 안전 재고 {row["safety_stock"]:,}">'
-                f'{parts}<u style="left:{100 * row["safety_stock"] / scale:.1f}%" title="안전 재고 {row["safety_stock"]:,} {escape(row["unit"])}"></u></div>')
-
     stock_rows = "".join(
         f'<tr><td>{escape(row["part_no"])} {escape(row["name"])}</td><td>{stock_bar(row)}</td><td class="n">{row["on_hand"]:,}</td><td class="n">{row["on_order"]:,}</td>'
         f'<td class="n">{row["requested"]:,}</td><td class="n">{row["safety_stock"]:,}</td>'
@@ -364,7 +477,7 @@ def page_index(message=""):
     run_all = ('<form method="post" action="/process-all"><button>미처리 송장 모두 처리</button> '
                '<span class="sub">(불일치 건만 과금)</span></form>') if todo else ""
     body = (
-        "<h1>구매–지급 현황</h1>"
+        "<h1>업무 처리</h1>"
         f'<div class="cards">{cards}</div>'
         '<h2 id="stock">1. 재고와 구매 요청</h2>'
         + ('<p class="legend"><span class="key hand" style="margin-left:0"></span>재고<span class="key order"></span>발주 잔량<span class="key asked"></span>요청 중'
@@ -397,7 +510,7 @@ def page_index(message=""):
            else '<p class="empty">아직 처리한 송장이 없습니다.</p>')
         + f"<details><summary>전체 송장 {len(rows)}건</summary>{invoice_table(rows, '송장이 없습니다.')}</details>"
     )
-    return layout("구매–지급 현황", body, message)
+    return layout("업무 처리", body, message)
 
 
 def order_link(po_id):
@@ -456,7 +569,7 @@ def page_request(request_id, message=""):
                   + ('<button class="go" name="action" value="order">이 공급사에 발주</button> ' if choices else "")
                   + '<button class="no" name="action" value="cancel">요청 취소</button></p></form>')
     body = (
-        f'<p><a href="/">← 현황으로</a></p><h1>구매 요청 PR-{request["id"]} <span class="tag {REQUEST_TAG[request["status"]]}">{REQUEST[request["status"]]}</span></h1>'
+        f'<p><a href="/work">← 업무 처리로</a></p><h1>구매 요청 PR-{request["id"]} <span class="tag {REQUEST_TAG[request["status"]]}">{REQUEST[request["status"]]}</span></h1>'
         f'<p class="sub">{escape(request["part_no"])} {escape(request["item_name"])} · 수량 {request["qty"]:,} {escape(request["unit"])} · 필요일 {escape(request["need_by"])}'
         + (f" · 발주서 {order_link(po_id)}" if po_id else "") + "</p>"
         f"<h2>공급사와 조건</h2>{table}{action}"
@@ -494,7 +607,7 @@ def page_order(po_id, message=""):
     mine = {row["invoice_id"] for row in billed}
     request = tools._rows("SELECT id FROM purchase_requests WHERE po_id = ?", po_id)
     body = (
-        f'<p><a href="/">← 현황으로</a></p><h1>발주서 {escape(po_id)}</h1>'
+        f'<p><a href="/work">← 업무 처리로</a></p><h1>발주서 {escape(po_id)}</h1>'
         f'<p class="sub">{escape(order["supplier_name"])} · 발주일 {escape(order["order_date"])} · 상태 {escape(order["status"])}'
         + (f' · <a href="/request/{request[0]["id"]}">구매 요청 PR-{request[0]["id"]}</a>' if request else "") + "</p>"
         f"<h2>품목과 입고</h2>{lines}"
@@ -548,7 +661,7 @@ def page_invoice(invoice_id, message=""):
         action = (f'<form method="post" action="/process"><input type="hidden" name="invoice_id" value="{escape(invoice_id)}">'
                   f'<button>{"이 송장 처리" if state is None else "다시 처리"}</button> <span class="sub">(불일치 건만 과금)</span></form>')
     body = (
-        f'<p><a href="/">← 현황으로</a></p><h1>{escape(invoice_id)} {tag(state)}</h1>'
+        f'<p><a href="/work">← 업무 처리로</a></p><h1>{escape(invoice_id)} {tag(state)}</h1>'
         f'<p class="sub">{escape(supplier["name"])} · 송장 번호 {escape(invoice["invoice_no"])} · 송장일 {escape(invoice["invoice_date"])} · '
         f'합계 {won(invoice["total_amount"])} · 지급 조건 {escape(supplier["payment_terms"] or "없음")}</p>'
         f'<table><tr><th>발주서</th><th>품목</th><th class="n">청구 수량</th><th class="n">청구 단가</th></tr>{lines}</table>'
@@ -562,7 +675,7 @@ SIM_DIR = Path(__file__).resolve().parent / "sim_results"
 SIM_ROWS = [("stockout_days", "재고가 바닥난 품목·일"), ("purchase_cost", "구매 금액(원)"), ("orders", "발주 건수"), ("invoices", "송장"), ("exception_invoices", "예외 송장"),
             ("human_touches", "사람 손이 간 횟수"), ("avg_days_to_approve", "승인까지 평균 일수"), ("wrong_decisions", "틀린 송장 결정"), ("overpaid", "잘못 승인한 금액(원)"),
             ("warnings", "발주하며 담당자에게 경고를 남긴 횟수"), ("sourcing_calls", "발주 에이전트 호출"), ("invoice_calls", "조사 에이전트 호출")]
-SIM_COLORS = ("#338ced", "#e76624")  # 두 발주 방식. 어두운 바탕에서 색각 이상 구분을 검사한 값이다.
+SIM_COLORS = ("#257de0", "#f47230")  # 두 발주 방식. 밝은 바탕에서 색각 이상 구분을 검사한 값이다.
 
 
 def sim_file():
@@ -583,8 +696,8 @@ def stock_chart(name, unit, safety, series):
     hover = "".join(f'<rect x="{x(d - .5):.1f}" y="{top}" width="{x(1) - x(0):.1f}" height="{height - top - 16}"><title>{d + 1}일차: '
                     + ", ".join(f"{arm} {line[d]:,}" for arm, line in zip(SIM_ARMS, series)) + f" {escape(unit)}</title></rect>" for d in range(days))
     return (f'<figure><figcaption>{escape(name)}</figcaption><svg viewBox="0 0 {width} {height}" role="img" aria-label="{escape(name)} 일별 재고">'
-            f'<line x1="{left}" x2="{width - 4}" y1="{y(0):.1f}" y2="{y(0):.1f}" stroke="#535353"/>'
-            f'<line x1="{left}" x2="{width - 4}" y1="{y(safety):.1f}" y2="{y(safety):.1f}" stroke="#fff" stroke-dasharray="3 3" opacity=".6"/>'
+            f'<line x1="{left}" x2="{width - 4}" y1="{y(0):.1f}" y2="{y(0):.1f}" stroke="#c8c6c4"/>'
+            f'<line x1="{left}" x2="{width - 4}" y1="{y(safety):.1f}" y2="{y(safety):.1f}" stroke="#252423" stroke-dasharray="3 3" opacity=".6"/>'
             f'<text x="{left - 4}" y="{y(safety) + 3:.1f}" text-anchor="end">{safety:,}</text><text x="{left - 4}" y="{y(0) + 3:.1f}" text-anchor="end">0</text>'
             f'<text x="{left}" y="{height - 2}">1일</text><text x="{width - 4}" y="{height - 2}" text-anchor="end">{days}일</text>{lines}{hover}</svg></figure>')
 
@@ -807,7 +920,9 @@ class Handler(BaseHTTPRequestHandler):
         try:
             found = re.fullmatch(r"/(invoice|request|order)/([\w-]+)", path)
             if path == "/":
-                self.send(page_index(message))
+                self.send(page_dashboard())
+            elif path == "/work":
+                self.send(page_work(message))
             elif path == "/reviews":
                 self.send(page_reviews())
             elif sim := re.fullmatch(r"/simulation(\?c=(\d)(&d=(\w+))?)?", self.path):
@@ -815,14 +930,14 @@ class Handler(BaseHTTPRequestHandler):
             elif found:
                 self.send(PAGES[found.group(1)](found.group(2), message))
             else:
-                self.send(layout("없는 주소", '<p>없는 주소입니다. <a href="/">현황으로</a></p>'), 404)
+                self.send(layout("없는 주소", '<p>없는 주소입니다. <a href="/">대시보드로</a></p>'), 404)
         except ValueError as error:
             # 돌아갈 화면의 번호가 틀렸으면 첫 화면에 안내문만 보여 준다
-            self.send(page_index(message) if message else layout("오류", f'<p>{escape(str(error))} <a href="/">현황으로</a></p>'), 200 if message else 404)
+            self.send(page_work(message) if message else layout("오류", f'<p>{escape(str(error))} <a href="/">대시보드로</a></p>'), 200 if message else 404)
         except ConnectionError:  # 응답을 기다리지 않고 화면을 닫았다
             pass
         except Exception as error:  # noqa: BLE001  응답 없이 연결이 끊기지 않게, 무슨 오류인지 화면에 보여 준다
-            self.send(layout("오류", f'<p>화면을 만들지 못했습니다: {escape(type(error).__name__)}: {escape(str(error))} <a href="/">현황으로</a></p>'), 500)
+            self.send(layout("오류", f'<p>화면을 만들지 못했습니다: {escape(type(error).__name__)}: {escape(str(error))} <a href="/">대시보드로</a></p>'), 500)
 
     def do_POST(self):
         # shortcut: 로그인과 CSRF 방어가 없다. 127.0.0.1에서 혼자 쓰는 시연용이라서다. 여러 사람이 쓰게 되면 둘 다 넣어야 한다.
@@ -844,7 +959,7 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as error:  # noqa: BLE001  모델 호출 오류(키, 한도, 연결)를 화면에 보여 준다
             message = f"에이전트 호출에 실패했습니다: {type(error).__name__}: {error}"
         # 화면을 바로 그리지 않고 그 화면으로 보낸다: 새로 고침을 눌러도 입고 등록 같은 양식이 다시 보내지지 않는다
-        where = f"/{back[0]}/{quote(str(back[1]))}" if back and self.path not in ("/check-stock", "/process-all", "/source-all") else "/"
+        where = f"/{back[0]}/{quote(str(back[1]))}" if back and self.path not in ("/check-stock", "/process-all", "/source-all") else "/work"
         try:
             self.send_response(303)
             self.send_header("Location", f"{where}?m={quote(message[:300])}")
