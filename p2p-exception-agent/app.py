@@ -212,10 +212,9 @@ th{color:#605e5c;font-weight:600;font-size:.8rem} table.inv th,table.inv td:not(
 .stock u{position:absolute;top:-4px;bottom:-4px;width:2px;background:#252423;text-decoration:none}
 .stock u::after{content:"안전 재고";position:absolute;top:100%;left:50%;transform:translateX(-50%);font-size:.68rem;color:#605e5c;white-space:nowrap}
 .legend{font-size:.82rem;color:#605e5c;margin:0 0 8px} .key{display:inline-block;width:10px;height:10px;border-radius:2px;margin:0 5px 0 14px} .key.safe{background:#252423;width:2px;height:12px;vertical-align:-2px}
-.bar{display:inline-block;height:.6em;background:#257de0;border-radius:500px;margin-right:8px;vertical-align:baseline}
 .box{background:#fff;border-radius:8px;padding:14px 18px;margin:10px 0}
 .reason{white-space:pre-wrap} pre{white-space:pre-wrap;word-break:break-all;font-size:.8rem;background:#f5f4f3;padding:10px;margin:6px 0;border-radius:6px;color:#323130}
-form.inline{display:inline} label{display:block;margin:8px 0 3px;font-size:.85rem;font-weight:600;color:#605e5c}
+label{display:block;margin:8px 0 3px;font-size:.85rem;font-weight:600;color:#605e5c}
 input,textarea,select,button{font:inherit} input,textarea,select{padding:7px 10px;background:#fff;color:#252423;border:1px solid #8a8886;border-radius:6px}
 textarea{width:100%;box-sizing:border-box}
 button{cursor:pointer;padding:8px 20px;border:1px solid #605e5c;background:#fff;color:#252423;border-radius:500px;font-weight:700}
@@ -242,6 +241,7 @@ a.card{text-decoration:none;display:block} a.card:hover{background:#f5f4f3;color
 #detail table{background:#faf9f8;font-size:.82rem} #detail details>summary{margin:0;font-size:.85rem;font-weight:600} #detail>details>summary{margin-top:14px}
 #detail td:not(.wrap),#detail th{white-space:nowrap} td.wrap{white-space:normal} #detail tr:has(+tr.more) td{border-bottom:0;padding-bottom:2px} tr.more td{padding-top:0} td small{color:#605e5c}
 @media(max-width:820px){.dash{grid-template-columns:1fr}nav{position:static;width:auto;padding:12px}nav a{display:inline-block}main{margin-left:0;padding:20px 16px 60px}}
+.compare{max-width:720px;border:1px solid #e1dfdd} .rest{padding-left:18px} .box>h3{margin-top:0;color:#252423}
 main.wide{padding-top:16px;padding-bottom:16px} .wide h1{font-size:1.5rem} .wide>*{max-width:none} .wide>.sub{margin:0 0 10px} .board{display:grid;grid-template-columns:repeat(15,minmax(0,1fr));gap:12px}
 .board>section{background:#fff;border:1px solid #e1dfdd;border-radius:6px;padding:12px 14px;grid-column:span 5;min-width:0} .board>.kpi{grid-column:span 3} .board>.list{grid-column:span 9} .board>.items{grid-column:span 6}
 .board h2{font-size:.9rem;margin:0 0 8px;letter-spacing:0} .board h2 small{font-weight:400;color:#605e5c;margin-left:6px}
@@ -258,8 +258,7 @@ main.wide{padding-top:16px;padding-bottom:16px} .wide h1{font-size:1.5rem} .wide
 @media(max-width:1100px){.board>section,.board>.list,.board>.items{grid-column:1/-1}.board>.kpi{grid-column:span 5}} @media(max-width:560px){.board>.kpi{grid-column:1/-1}}
 """
 
-MENU = [("/", "대시보드"), ("/work", "업무 처리"), ("/work#stock", "1. 재고와 구매 요청"), ("/work#orders", "2. 발주서와 입고"), ("/work#invoices", "3. 송장"),
-        ("/work#pay", "4. 지급 예정"), ("/work#suppliers", "5. 공급사별 예외 현황"), ("/simulation", "시뮬레이션"), ("/reviews", "검토 에이전트 평가")]
+MENU = [("/", "대시보드"), ("/work", "업무 처리"), ("/simulation", "시뮬레이션"), ("/reviews", "검토 에이전트 평가")]
 
 
 # 양식을 보내면 응답이 올 때까지(에이전트는 10~20초) 단추를 잠가 두 번 누르지 못하게 한다.
@@ -420,23 +419,8 @@ def page_work(message=""):
     waiting = [row for row in requests if row["status"] == "open"]
     counts = [(sum(row["status"] == "escalated" for row in requests), "넘어온 구매 요청"), (len(waiting), "발주 대기 요청"),
               (len(by("escalate")), "송장 담당자 대기"), (len(by("hold")), "보류 송장"), (len(by("ask_supplier")), "공급사 문의"), (len(by(None)), "미처리 송장")]
-    # 할 일만 센다. 끝난 건(승인, 반려)은 아래 전체 송장에 있다.
+    # 할 일만 센다. 끝난 건(승인, 반려)은 대시보드의 송장 목록에 있다.
     cards = "".join(f'<div class="card{" due" if n else ""}"><b>{n}</b>{label}</div>' for n, label in counts)
-    suppliers = tools._rows(
-        """SELECT s.name, COUNT(*) AS total, SUM(f.decided_by = 'rule') AS by_rule, SUM(f.decided_by = 'agent') AS by_agent,
-                  SUM(f.decided_by = 'agent' AND f.decision = 'ask_supplier') AS asked,
-                  SUM(f.decided_by = 'agent' AND f.decision = 'hold') AS held,
-                  SUM(f.decided_by = 'agent' AND f.decision = 'escalate') AS escalated
-           FROM invoices i JOIN suppliers s ON s.id = i.supplier_id
-           JOIN decisions f ON f.id = (SELECT MIN(id) FROM decisions WHERE invoice_id = i.id)
-           GROUP BY s.id ORDER BY by_agent * 1.0 / COUNT(*) DESC, s.name"""
-    )
-    supplier_rows = "".join(
-        f'<tr><td>{escape(row["name"])}</td><td class="n">{row["total"]}</td><td class="n">{row["by_rule"]}</td>'
-        f'<td class="n">{row["by_agent"]}</td><td><span class="bar" style="width:{100 * row["by_agent"] / row["total"]:.0f}px"></span>{100 * row["by_agent"] / row["total"]:.0f}%</td>'
-        f'<td class="n">{row["asked"]}</td><td class="n">{row["held"]}</td><td class="n">{row["escalated"]}</td></tr>'
-        for row in suppliers
-    )
     todo = by(None)
     stock_rows = "".join(
         f'<tr><td>{escape(row["part_no"])} {escape(row["name"])}</td><td>{stock_bar(row)}</td><td class="n">{row["on_hand"]:,}</td><td class="n">{row["on_order"]:,}</td>'
@@ -476,10 +460,12 @@ def page_work(message=""):
     )
     run_all = ('<form method="post" action="/process-all"><button>미처리 송장 모두 처리</button> '
                '<span class="sub">(불일치 건만 과금)</span></form>') if todo else ""
+    queues = "".join(f"<h3>{title}</h3>{invoice_table(by(state), '')}" for state, title in (
+        ("escalate", "담당자 처리함"), ("hold", "보류 중 (입고를 기다림)"), ("ask_supplier", "공급사 문의"), (None, "미처리")) if by(state))
     body = (
         "<h1>업무 처리</h1>"
         f'<div class="cards">{cards}</div>'
-        '<h2 id="stock">1. 재고와 구매 요청</h2>'
+        '<h2>1. 재고와 구매 요청</h2>'
         + ('<p class="legend"><span class="key hand" style="margin-left:0"></span>재고<span class="key order"></span>발주 잔량<span class="key asked"></span>요청 중'
            '<span class="key safe"></span>안전 재고 · 길이는 품목별 비율</p>'
            f'<table><tr><th>품목</th><th>한눈에 보기</th><th class="n">재고</th><th class="n">발주 잔량</th><th class="n">요청 중</th><th class="n">안전 재고</th><th></th></tr>{stock_rows}</table>'
@@ -488,27 +474,18 @@ def page_work(message=""):
            else '<p class="empty">재고를 관리하는 품목이 없습니다.</p>')
         + (f'<table><tr><th>요청</th><th>품목</th><th class="n">수량</th><th>필요일</th><th>상태</th><th>발주서</th></tr>{request_rows}</table>{source_all}' if request_rows
            else '<p class="empty">구매 요청이 없습니다.</p>')
-        + '<h2 id="orders">2. 발주서와 입고</h2>'
+        + '<h2>2. 발주서와 입고</h2>'
         + ('<p class="sub">입고가 더 올 수 있는 발주서. 발주서를 열어 입고와 송장을 등록한다.</p>'
            f'<table><tr><th>발주서</th><th>공급사</th><th>발주일</th><th>품목</th><th class="n">발주 수량</th><th class="n">입고 합계</th></tr>{order_rows}</table>' if order_rows
            else '<p class="empty">열린 발주서가 없습니다.</p>')
-        + f"<h2 id=\"invoices\">3. 송장</h2><h3>담당자 처리함</h3>{invoice_table(by('escalate'), '담당자가 볼 건이 없습니다.')}"
-        f"<h3>보류 중 (입고를 기다림)</h3>{invoice_table(by('hold'), '보류 중인 건이 없습니다.')}"
-        f"<h3>공급사 문의</h3>{invoice_table(by('ask_supplier'), '공급사에 문의할 건이 없습니다.')}"
-        f"<h3>미처리</h3>{invoice_table(todo, '처리하지 않은 송장이 없습니다.')}{run_all}"
-        '<h2 id="pay">4. 지급 예정</h2>'
+        + "<h2>3. 송장</h2>" + (queues or '<p class="empty">처리할 송장이 없습니다.</p>') + run_all +
+        '<h2>4. 지급 예정</h2>'
         + (f'<p class="sub">승인됐고 아직 지급하지 않은 송장. 합계 {won(sum(row["total_amount"] for row in schedule))}.</p>'
            f'<table><tr><th>송장</th><th>공급사</th><th>지급 조건</th><th>지급 예정일</th><th class="n">금액</th></tr>{pay_rows}</table>'
            '<form method="post" action="/pay"><p><label>기준일 <input type="date" name="as_of" value="' + date.today().isoformat() + '"></label> '
            '<button>기준일까지 예정된 송장 지급</button> <span class="sub">지급 예정일이 기준일까지인 건을 지급 완료로 바꾼다(규칙, 실제 송금은 없음).</span></p></form>' if schedule
            else '<p class="empty">지급할 송장이 없습니다.</p>')
         + (f'<h3>지급 내역</h3><table><tr><th>송장</th><th>공급사</th><th>지급일</th><th class="n">금액</th></tr>{paid_rows}</table>' if paid_rows else "")
-        + '<h2 id="suppliers">5. 공급사별 예외 현황</h2>'
-        + ('<p class="sub">송장의 처음 판단 기준.</p><table><tr><th>공급사</th><th class="n">처리한 송장</th>'
-           '<th class="n">규칙이 결정</th><th class="n">에이전트로 넘어감</th><th>예외 비율</th><th class="n">공급사 문의</th>'
-           f'<th class="n">보류</th><th class="n">담당자에게</th></tr>{supplier_rows}</table>' if suppliers
-           else '<p class="empty">아직 처리한 송장이 없습니다.</p>')
-        + f"<details><summary>전체 송장 {len(rows)}건</summary>{invoice_table(rows, '송장이 없습니다.')}</details>"
     )
     return layout("업무 처리", body, message)
 
@@ -769,6 +746,30 @@ def sim_detail(key, label, data, scenario, mine):
 REVIEW_DIR = Path(__file__).resolve().parent / "eval_results"
 
 
+def compare_table(findings):
+    """규칙이 남긴 불일치 문장(rules.check)을 청구와 기준을 나란히 놓은 표로 바꾼다. 모르는 모양의 문장은 그대로 한 줄에 쓴다."""
+    rows = {}
+    for text in findings:
+        pair = re.fullmatch(r"\S+ (\S+): 청구 (단가|수량) (\d+)원?, (?:발주일 기준 )?(발주|계약|입고) (?:단가|수량|합계) (\d+)원? \(차이 ([\d.]+)%\)", text)
+        if pair:
+            part, kind, billed, base, value, diff = pair.groups()
+            rows.setdefault((part, kind, int(billed), int(value), diff), []).append(base)   # 발주와 계약의 값이 같으면 한 줄로 합친다
+        else:
+            rows[text] = None
+    body = ""
+    for key, bases in rows.items():
+        if bases:
+            part, kind, billed, value, diff = key
+            unit = "원" if kind == "단가" else ""
+            body += (f'<tr><td>{escape(part)}</td><td>{kind}</td><td class="n">{billed:,}{unit}</td><td class="n">{value:,}{unit} <span class="sub">{"·".join(bases)}</span></td>'
+                     f'<td class="n"><span class="tag escalate">{diff}% 다름</span></td></tr>')
+        elif twice := re.fullmatch(r"\S+ (\S+): 같은 발주 품목을 청구한 다른 송장이 있음 \(다른 송장의 청구 수량 합계 (\d+)\)", key):
+            body += f'<tr><td>{escape(twice[1])}</td><td>중복 청구</td><td class="n" colspan="3"><span class="tag escalate">다른 송장이 이미 {int(twice[2]):,} 청구</span></td></tr>'
+        else:
+            body += f'<tr><td colspan="5">{escape(key)}</td></tr>'
+    return f'<table class="compare"><tr><th>품목</th><th>비교</th><th class="n">송장 청구</th><th class="n">기준</th><th class="n">차이</th></tr>{body}</table>'
+
+
 def page_reviews():
     """저장된 검토 에이전트 평가(evaluate_review.py). 가장 최근의 3회 반복 결과를 보여 준다. 모델을 부르지 않는다."""
     saved = [(path, json.loads(path.read_text(encoding="utf-8"))) for path in sorted(REVIEW_DIR.glob("review-*.json"))]
@@ -786,23 +787,31 @@ def page_reviews():
                  f'<td class="n">{" / ".join(str(sum(each)) for each in zip(*map(blocked, mine)))}</td></tr>')
 
     def one(item):
+        """사례 하나: 값 비교표와 두 에이전트의 결정만 보이고, 글은 원문 보기에 넣는다."""
+        who = "조사 에이전트" if item["group"] in ("실제 잘못 승인", "올바른 승인") else "만들어 넣은 결정"
         looked = "".join(f"<pre>{escape(call['tool'])}({escape(json.dumps(call['input'], ensure_ascii=False))})\n→ {escape(str(call['result']))}</pre>" for call in item.get("tool_calls", []))
-        return (f'<details{" open" if item["group"] == "실제 잘못 승인" else ""}><summary>{name(item["group"])} · {escape(item["type"])} · {escape(item["id"])} · 3회 중 {sum(blocked(item))}회 넘김</summary>'
-                f'<p class="sub">규칙이 찾은 불일치: {escape("; ".join(item["findings"]))}</p>'
-                f'<div class="dash"><div class="box"><b>승인 근거</b><p class="reason">{escape(item["reason"])}</p></div>'
-                f'<div class="box"><b>검토 에이전트(1회차)</b> {tag("escalate" if blocked(item)[0] else "approve")}<p class="reason">{escape(item["reviews"][0]["reason"])}</p></div></div>{looked}</details>')
+        return (f'<p class="sub">{escape(item["type"])} · {escape(item["id"])}</p>{compare_table(item["findings"])}'
+                f'<p>{who} {tag("approve")} → 검토 에이전트 {tag("escalate" if blocked(item)[0] else "approve")} <span class="sub">3회 중 {sum(blocked(item))}회 넘김</span></p>'
+                f'<details><summary>원문 보기</summary><div class="dash"><div class="box"><b>승인 근거</b><p class="reason">{escape(item["reason"])}</p></div>'
+                f'<div class="box"><b>검토 에이전트(1회차)</b><p class="reason">{escape(item["reviews"][0]["reason"])}</p></div></div>{looked}</details>')
 
-    wrong = sorted((item for item in items if item["group"] != "올바른 승인"), key=lambda item: item["group"] != "실제 잘못 승인")
+    def samples(group):
+        """묶음마다 첫 사례만 보이고 나머지는 접는다."""
+        first, *rest = [item for item in items if item["group"] == group]
+        more = "".join(f'<details><summary>{escape(item["type"])} · {escape(item["id"])}</summary>{one(item)}</details>' for item in rest)
+        return f'<section class="box"><h3>{name(group)}</h3>{one(first)}' + (f'<details><summary>나머지 {len(rest)}건 더 보기</summary><div class="rest">{more}</div></details>' if rest else "") + "</section>"
+
+    wrong = [item for item in items if item["group"] != "올바른 승인"]
+    groups = sorted(dict.fromkeys(item["group"] for item in wrong), key=lambda group: group != "실제 잘못 승인")
     stopped = [item for item in items if item["group"] == "올바른 승인" and any(blocked(item))]
     return layout("검토 에이전트 평가", (
         '<h1>검토 에이전트 평가</h1>'
-        f'<p class="msg">저장된 평가 결과다({escape(path.name)}, {escape(data["model"])}, {data["rounds"]}회). 지금 모델을 부르지 않는다. '
-        '틀린 승인은 실제로 나온 1건을 빼고 모두 평가를 위해 만들어 넣은 것이다.</p>'
+        f'<p class="sub">저장된 결과. 틀린 승인 {len(wrong)}건 중 {sum(item["group"] != "실제 잘못 승인" for item in wrong)}건은 평가용으로 만든 것이다.</p>'
         '<h2>담당자에게 넘긴 건수</h2><table><tr><th>묶음</th><th class="n">건수</th><th class="n">코드: 단가만</th><th class="n">코드: 수량·중복까지</th><th class="n">검토 에이전트(회차별)</th></tr>'
         f'{rows}</table><p class="sub">올바른 승인은 넘기지 않을수록, 나머지는 넘길수록 좋다.</p>'
-        f'<details><summary>판정 기준과 결과</summary><pre>{escape(chr(10).join(data["summary"]))}</pre></details>'
+        f'<details><summary>판정 기준과 결과</summary><p class="sub">{escape(path.name)} · {escape(data["model"])} · {data["rounds"]}회</p><pre>{escape(chr(10).join(data["summary"]))}</pre></details>'
         + (f'<h2>잘못 막은 승인 {len(stopped)}건</h2>{"".join(map(one, stopped))}' if stopped else "")
-        + f'<h2>틀린 승인 {len(wrong)}건</h2>{"".join(map(one, wrong))}'))
+        + f'<h2>틀린 승인 {len(wrong)}건 <small class="sub">묶음마다 한 건씩</small></h2>{"".join(map(samples, groups))}'))
 
 
 def page_simulation(chosen=0, detail=None):

@@ -39,7 +39,7 @@ with tempfile.TemporaryDirectory() as folder:
     data = json.loads(app.page_dashboard().split('id="data">')[1].split("</script>")[0])   # 대시보드가 받는 줄이 DB와 맞는다
     assert {(row["id"], row["state"], row["amount"]) for row in data["rows"]} == {(row["id"], str(row["state"]), row["total_amount"]) for row in app.invoices()}
     assert {row["id"]: row["due"] for row in data["rows"] if row["due"]} == {row["id"]: row["due"].isoformat() for row in app.purchasing.payment_schedule()}
-    assert "미처리 송장 모두 처리" in app.page_work()
+    assert "미처리 송장 모두 처리" in app.page_work() and "보류 중 (입고를 기다림)" not in app.page_work()   # 빈 묶음은 제목도 나오지 않는다
     app.process(normal, settings)                       # 정상 건: 규칙이 승인, 모델을 부르지 않는다
     assert app.state_of(normal) == "approve" and raises(app.process, normal, settings)
 
@@ -92,7 +92,7 @@ with tempfile.TemporaryDirectory() as folder:
 
     page = app.page_invoice(held)
     assert "가짜 &lt;b&gt;근거&lt;/b&gt;" in page and "<b>근거</b>" not in page  # 모델이 쓴 글은 그대로 넣지 않는다
-    assert "조회한 자료 1건" in page and "공급사별 예외 현황" in app.page_work() and "담당자" in app.page_invoice(limit)
+    assert "조회한 자료 1건" in page and "공급사별 예외 비율" in app.page_dashboard() and "담당자" in app.page_invoice(limit)
     assert raises(app.page_invoice, "INV-없음")
     index = app.page_work()                            # 재고, 지급 예정이 첫 화면에 나온다
     assert "재고 점검" in index and "지급 예정일" in index and ">부족<" in index
@@ -200,6 +200,10 @@ with tempfile.TemporaryDirectory() as folder:
     app.REVIEW_DIR = Path(folder)
     (app.REVIEW_DIR / "review-1.json").write_text('{"items": []}', encoding="utf-8")   # 첫 평가의 모양은 건너뛴다
     assert "저장된 결과가 없습니다" in app.page_reviews()
+    table = app.compare_table(["PO-1 A-1: 청구 단가 650원, 발주 단가 4200원 (차이 84.52%)", "PO-1 A-1: 청구 단가 650원, 발주일 기준 계약 단가 4200원 (차이 84.52%)",
+                               "PO-1 B-2: 청구 수량 136, 입고 합계 120 (차이 11.76%)", "<b>다른 문장",
+                               "PO-1 A-1: 같은 발주 품목을 청구한 다른 송장이 있음 (다른 송장의 청구 수량 합계 1153)"])
+    assert table.count("<tr>") == 5 and "이미 1,153 청구" in table and "4,200원" in table and "발주·계약" in table and "120 <" in table and "&lt;b&gt;다른 문장" in table
     item = lambda group, *verdicts: {"id": group, "group": group, "type": "유형", "price_code": False, "wide_code": True, "findings": ["차이"], "reason": "<b>근거",
                                      "reviews": [{"verdict": each, "reason": "맞대 봄"} for each in verdicts]}
     (app.REVIEW_DIR / "review-2.json").write_text(json.dumps({"rounds": 3, "model": "m", "summary": ["줄"], "items": [
