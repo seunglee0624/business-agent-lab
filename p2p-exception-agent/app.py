@@ -217,6 +217,7 @@ th{color:#605e5c;font-weight:600;font-size:.8rem} table.inv th,table.inv td:not(
 main form{margin:12px 0} button+.sub{margin-left:6px} main>details{margin-top:10px} .bill{margin-top:14px;max-width:720px;border:1px solid #c8c6c4} .bill th{background:#f3f2f1;color:#252423} .bill td{vertical-align:middle;border-color:#c8c6c4} .bill td:first-child{font-weight:600} .bill th:first-child{width:46%} .bill tr:hover td{background:none} .bill input{width:100%;box-sizing:border-box} button+button{margin-left:4px}
 table.inv th:nth-child(1){width:76px} table.inv th:nth-child(2){width:92px} table.inv th:nth-child(3){width:86px} table.inv th:nth-child(4){width:96px} table.inv th:nth-child(5){width:90px} table.inv th:nth-child(6){width:92px} table.inv{table-layout:fixed}
 .reason{white-space:pre-wrap} .s{display:block;position:relative;padding-left:14px;margin:0 0 7px;white-space:normal} .s:last-child{margin-bottom:0} .s::before{content:"";position:absolute;left:2px;top:.65em;width:4px;height:4px;border-radius:50%;background:#8a8886}
+.why>summary{list-style:none;cursor:pointer} .why>summary::-webkit-details-marker{display:none} .why>summary b{color:#0b6a3a;font-size:.8rem;white-space:nowrap} .why>summary b::after{content:"더 보기"} .why[open]>summary span{display:none} .why[open]>summary b::after{content:"접기"} .why[open]>summary{margin-bottom:6px}
 .pane{background:#faf9f8;border:1px solid #e1dfdd;border-top:3px solid #8a8886;border-radius:8px;padding:12px 16px;margin:10px 0} .pane.ok{border-top-color:#0b7a3b} .pane.stop{border-top-color:#c0392b} .pane>p{margin:10px 0 0} .pane+details,.dash+details{margin-top:4px}
 pre{white-space:pre-wrap;word-break:break-all;font-size:.8rem;background:#f5f4f3;padding:10px;margin:6px 0;border-radius:6px;color:#323130}
 label{display:block;margin:8px 0 3px;font-size:.85rem;font-weight:600;color:#605e5c}
@@ -275,7 +276,14 @@ WAIT_SCRIPT = ('<script>addEventListener("keydown",e=>{const t=e.target;if(e.key
                'e.preventDefault();t.value=t.placeholder.replace(/^예: /,"")}});'
                'addEventListener("submit",e=>{if(e.submitter)e.submitter.textContent="처리 중…";'
                'setTimeout(()=>document.querySelectorAll("button").forEach(b=>b.disabled=true))});'
-               'addEventListener("pageshow",e=>{if(e.persisted)location.reload()})</script>')
+               'addEventListener("pageshow",e=>{if(e.persisted||sessionStorage.stale){delete sessionStorage.stale;location.reload()}});'
+               # 상세 화면의 돌아가기: 들어올 때의 이력 위치와 화면을 기억해 두고, 양식을 몇 번 낸 뒤에도 그 화면의 그 자리로 돌아간다
+               '(()=>{const a=document.querySelector("a.back");if(!a)return;const k="from:"+location.pathname;let r="";'
+               'try{r=new URL(document.referrer).pathname}catch(e){}'
+               'if(document.referrer.startsWith(location.origin)&&r!=location.pathname)sessionStorage[k]=history.length+"|"+r;'
+               'const[n,p]=(sessionStorage[k]||"").split("|");if(!+n||+n>history.length)return;'
+               'a.textContent="← "+({"/":"대시보드로","/work":"업무 처리로"}[p]||"이전 화면으로");'
+               'a.addEventListener("click",e=>{e.preventDefault();sessionStorage.stale=1;history.go(n-history.length-1)})})()</script>')
 
 
 def who(row):
@@ -306,7 +314,7 @@ def invoice_table(rows, empty):
     body = "".join(
         f'<tr><td><a href="/invoice/{escape(row["id"])}">{escape(row["id"])}</a></td><td>{escape(row["supplier_name"])}</td>'
         f'<td>{escape(row["invoice_date"])}</td><td class="n">{won(row["total_amount"])}</td><td>{tag(row["state"])}</td>'
-        f'<td>{who(row)}</td><td>{escape((row["reason"] or "")[:90])}{"…" if len(row["reason"] or "") > 90 else ""}</td></tr>'
+        f'<td>{who(row)}</td><td>{preview(row["reason"] or "")}</td></tr>'
         for row in rows
     )
     return ('<table class="inv"><tr><th>송장</th><th>공급사</th><th>송장일</th><th class="n">합계</th><th>상태</th><th>결정한 쪽</th><th>근거</th></tr>'
@@ -507,6 +515,13 @@ def sentences(text):
     return "".join(f'<span class="s">{escape(part)}</span>' for part in re.split(r"(?<=[.]) +|\s*\n\s*", (text or "").strip()) if part)
 
 
+def preview(text):
+    """표 안의 근거: 긴 글은 앞 90자만 보이고, 누르면 문장별 전문이 펼쳐진다."""
+    if len(text) <= 90:
+        return escape(text)
+    return f'<details class="why"><summary><span>{escape(text[:90])}… </span><b></b></summary>{sentences(text)}</details>'
+
+
 def trail_box(label, state, row):
     """결정 기록 한 건: 누가, 무엇을, 왜, 무엇을 조회하고."""
     calls = json.loads(row["tool_calls"] or "[]")
@@ -559,7 +574,7 @@ def page_request(request_id, message=""):
                   + ('<button class="go" name="action" value="order">이 공급사에 발주</button> ' if choices else "")
                   + '<button class="no" name="action" value="cancel">요청 취소</button></p></form>')
     body = (
-        f'<p><a href="/work">← 업무 처리로</a></p><h1>구매 요청 PR-{request["id"]} <span class="tag {REQUEST_TAG[request["status"]]}">{REQUEST[request["status"]]}</span></h1>'
+        f'<p><a class="back" href="/work">← 업무 처리로</a></p><h1>구매 요청 PR-{request["id"]} <span class="tag {REQUEST_TAG[request["status"]]}">{REQUEST[request["status"]]}</span></h1>'
         f'<p class="sub">{escape(request["part_no"])} {escape(request["item_name"])} · 수량 {request["qty"]:,} {escape(request["unit"])} · 필요일 {escape(request["need_by"])}'
         + (f" · 발주서 {order_link(po_id)}" if po_id else "") + "</p>"
         f"<h2>공급사와 조건</h2>{table}{action}"
@@ -597,7 +612,7 @@ def page_order(po_id, message=""):
     mine = {row["invoice_id"] for row in billed}
     request = tools._rows("SELECT id FROM purchase_requests WHERE po_id = ?", po_id)
     body = (
-        f'<p><a href="/work">← 업무 처리로</a></p><h1>발주서 {escape(po_id)}</h1>'
+        f'<p><a class="back" href="/work">← 업무 처리로</a></p><h1>발주서 {escape(po_id)}</h1>'
         f'<p class="sub">{escape(order["supplier_name"])} · 발주일 {escape(order["order_date"])} · 상태 {escape(order["status"])}'
         + (f' · <a href="/request/{request[0]["id"]}">구매 요청 PR-{request[0]["id"]}</a>' if request else "") + "</p>"
         f"<h2>품목과 입고</h2>{lines}"
@@ -652,7 +667,7 @@ def page_invoice(invoice_id, message=""):
         action = (f'<form method="post" action="/process"><input type="hidden" name="invoice_id" value="{escape(invoice_id)}">'
                   f'<button>{"이 송장 처리" if state is None else "다시 처리"}</button> <span class="sub">(불일치 건만 과금)</span></form>')
     body = (
-        f'<p><a href="/work">← 업무 처리로</a></p><h1>{escape(invoice_id)} {tag(state)}</h1>'
+        f'<p><a class="back" href="/work">← 업무 처리로</a></p><h1>{escape(invoice_id)} {tag(state)}</h1>'
         f'<p class="sub">{escape(supplier["name"])} · 송장 번호 {escape(invoice["invoice_no"])} · 송장일 {escape(invoice["invoice_date"])} · '
         f'합계 {won(invoice["total_amount"])} · 지급 조건 {escape(supplier["payment_terms"] or "없음")}</p>'
         f'<table><tr><th>발주서</th><th>품목</th><th class="n">청구 수량</th><th class="n">청구 단가</th></tr>{lines}</table>'
