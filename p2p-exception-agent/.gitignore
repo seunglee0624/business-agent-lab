@@ -4,5 +4,4 @@ p2p.db
 sim_results/sim-dry-*
 # 공개 저장소에 넣지 않는 것
 proposal/
-eval_cases.old-copy.py
 .claude/
