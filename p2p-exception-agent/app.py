@@ -214,13 +214,15 @@ th{color:#605e5c;font-weight:600;font-size:.8rem} table.inv th,table.inv td:not(
 .stock u::after{content:"안전 재고";position:absolute;top:100%;left:50%;transform:translateX(-50%);font-size:.68rem;color:#605e5c;white-space:nowrap}
 .legend{font-size:.82rem;color:#605e5c;margin:0 0 8px} .key{display:inline-block;width:10px;height:10px;border-radius:2px;margin:0 5px 0 14px} .key.safe{background:#252423;width:2px;height:12px;vertical-align:-2px}
 .box{background:#fff;border-radius:8px;padding:14px 18px;margin:10px 0} .box,.msg{box-sizing:border-box}
-main form{margin:12px 0} button+.sub{margin-left:6px} main>details{margin-top:10px} .bill{margin-top:14px} .bill td{vertical-align:bottom;padding-bottom:16px} .bill td:first-child{padding:0 12px 24px 0} button+button{margin-left:4px}
+main form{margin:12px 0} button+.sub{margin-left:6px} main>details{margin-top:10px} .bill{margin-top:14px;max-width:720px;border:1px solid #c8c6c4} .bill th{background:#f3f2f1;color:#252423} .bill td{vertical-align:middle;border-color:#c8c6c4} .bill td:first-child{font-weight:600} .bill th:first-child{width:46%} .bill tr:hover td{background:none} .bill input{width:100%;box-sizing:border-box} button+button{margin-left:4px}
 table.inv th:nth-child(1){width:76px} table.inv th:nth-child(2){width:92px} table.inv th:nth-child(3){width:86px} table.inv th:nth-child(4){width:96px} table.inv th:nth-child(5){width:90px} table.inv th:nth-child(6){width:92px} table.inv{table-layout:fixed}
 .reason{white-space:pre-wrap} pre{white-space:pre-wrap;word-break:break-all;font-size:.8rem;background:#f5f4f3;padding:10px;margin:6px 0;border-radius:6px;color:#323130}
 label{display:block;margin:8px 0 3px;font-size:.85rem;font-weight:600;color:#605e5c}
 input,textarea,select,button{font:inherit} input,textarea,select{padding:7px 10px;background:#fff;color:#252423;border:1px solid #8a8886;border-radius:6px}
 textarea{width:100%;box-sizing:border-box}
-button{cursor:pointer;padding:8px 20px;border:1px solid #605e5c;background:#fff;color:#252423;border-radius:500px;font-weight:700}
+input,select,main form button{height:40px;box-sizing:border-box}
+label input{font-size:1rem} label input,label select{font-weight:400}
+button{cursor:pointer;padding:7px 16px;border:1px solid #8a8886;background:#fff;color:#252423;border-radius:6px;font-weight:700}
 button:hover{border-color:#252423;background:#edebe9} button.go{background:#0b7a3b;color:#fff;border-color:#0b7a3b} button.go:hover{background:#096330}
 button.no{background:#c0392b;color:#fff;border-color:#c0392b} button.no:hover{background:#a03024} button:disabled{opacity:.5;cursor:wait}
 :focus-visible{outline:2px solid #252423;outline-offset:2px}
@@ -577,8 +579,8 @@ def page_order(po_id, message=""):
         lines += (f'<div class="box">{escape(line["part_no"])} {escape(line["item_name"])} · 발주 {line["qty"]:,} {escape(line["unit"])} × {won(line["unit_price"])}'
                   f" · 입고 합계 {total:,} ({history}){form}</div>")
         bill += (f'<tr><td>{escape(line["part_no"])} {escape(line["item_name"])}</td>'
-                 f'<td><label for="bq{number}">청구 수량</label><input id="bq{number}" type="number" name="qty_{number}" min="1" value="{total or ""}"></td>'
-                 f'<td><label for="bp{number}">청구 단가(원)</label><input id="bp{number}" type="number" name="price_{number}" min="1" value="{line["unit_price"]}"></td></tr>')
+                 f'<td><input aria-label="청구 수량" type="number" name="qty_{number}" min="1" value="{total or ""}"></td>'
+                 f'<td><input aria-label="청구 단가(원)" type="number" name="price_{number}" min="1" value="{line["unit_price"]}"></td></tr>')
     billed = tools._rows(
         """SELECT DISTINCT il.invoice_id FROM invoice_lines il JOIN po_lines pl ON pl.id = il.po_line_id
            WHERE pl.po_id = ? ORDER BY il.invoice_id""", po_id)
@@ -596,7 +598,7 @@ def page_order(po_id, message=""):
         '<p class="sub">수량을 비운 품목은 청구하지 않은 것으로 본다.</p>'
         '<label for="no">공급사 송장 번호</label><input id="no" name="invoice_no" required>'
         f'<label for="day">송장일</label><input id="day" type="date" name="invoice_date" value="{date.today()}" required>'
-        f'<table class="bill">{bill}</table><p><button>송장 등록</button></p></form>'
+        f'<table class="bill"><tr><th>품목</th><th>청구 수량</th><th>청구 단가(원)</th></tr>{bill}</table><p><button>송장 등록</button></p></form>'
     )
     return layout(f"발주서 {po_id}", body, message)
 
@@ -832,8 +834,8 @@ def page_simulation(chosen=0, detail=None):
         values = [r["metrics"][key] for r in mine[scenario, arm] if r["metrics"].get(key) is not None]
         return (mean(values), pstdev(values)) if values else None
 
-    body = (f'<h1>시뮬레이션</h1><p class="msg"><b>가정 위의 시뮬레이션입니다. 실제 회사의 전망이 아닙니다.</b> '
-            f'<span class="sub">{data["days"]}일 · {kind}{f" · 실행 {len(runs)}/{total}" if len(runs) < total else ""} · 조건마다 {data["repeats"]}회</span></p>')
+    body = (f'<h1>시뮬레이션</h1>'
+            f'<p class="sub">{data["days"]}일 · {kind}{f" · 실행 {len(runs)}/{total}" if len(runs) < total else ""} · 조건마다 {data["repeats"]}회</p>')
     if not done:
         return layout("시뮬레이션", body + '<p class="empty">두 방식이 모두 끝난 조건이 아직 없습니다.</p>')
     scenario = names[chosen] if 0 <= chosen < len(names) and names[chosen] in done else done[0]
