@@ -218,7 +218,7 @@ main form{margin:12px 0} button+.sub{margin-left:6px} main>details{margin-top:10
 table.inv th:nth-child(1){width:76px} table.inv th:nth-child(2){width:92px} table.inv th:nth-child(3){width:86px} table.inv th:nth-child(4){width:96px} table.inv th:nth-child(5){width:90px} table.inv th:nth-child(6){width:92px} table.inv{table-layout:fixed}
 .reason{white-space:pre-wrap} pre{white-space:pre-wrap;word-break:break-all;font-size:.8rem;background:#f5f4f3;padding:10px;margin:6px 0;border-radius:6px;color:#323130}
 label{display:block;margin:8px 0 3px;font-size:.85rem;font-weight:600;color:#605e5c}
-input,textarea,select,button{font:inherit} input,textarea,select{padding:7px 10px;background:#fff;color:#252423;border:1px solid #8a8886;border-radius:6px}
+input,textarea,select,button{font:inherit} ::placeholder{color:#767472} input,textarea,select{padding:7px 10px;background:#fff;color:#252423;border:1px solid #8a8886;border-radius:6px}
 textarea{width:100%;box-sizing:border-box}
 input,select,main form button{height:40px;box-sizing:border-box}
 label input{font-size:1rem} label input,label select{font-weight:400}
@@ -268,7 +268,10 @@ MENU = [("/", "대시보드"), ("/work", "업무 처리"), ("/simulation", "시�
 
 # 양식을 보내면 응답이 올 때까지(에이전트는 10~20초) 단추를 잠가 두 번 누르지 못하게 한다.
 # setTimeout: 누른 단추의 값이 양식에 실린 뒤에 잠근다. pageshow: 뒤로 가기로 돌아왔을 때 잠긴 채 남지 않게 한다.
-WAIT_SCRIPT = ('<script>addEventListener("submit",e=>{if(e.submitter)e.submitter.textContent="처리 중…";'
+# 빈 사유 칸에서 Tab을 누르면 흐린 예시("예: " 뒤)가 값으로 들어간다. 송장 번호는 예시가 실제 번호와 겹칠 수 있어 뺐다
+WAIT_SCRIPT = ('<script>addEventListener("keydown",e=>{const t=e.target;if(e.key=="Tab"&&!e.shiftKey&&t.tagName=="TEXTAREA"&&t.placeholder&&!t.value){'
+               'e.preventDefault();t.value=t.placeholder.replace(/^예: /,"")}});'
+               'addEventListener("submit",e=>{if(e.submitter)e.submitter.textContent="처리 중…";'
                'setTimeout(()=>document.querySelectorAll("button").forEach(b=>b.disabled=true))});'
                'addEventListener("pageshow",e=>{if(e.persisted)location.reload()})</script>')
 
@@ -503,7 +506,7 @@ def trail_box(label, state, row):
     looked = "".join(f"<pre>{escape(call['tool'])}({escape(json.dumps(call['input'], ensure_ascii=False))})\n→ {escape(str(call['result']))}</pre>"
                      for call in calls)
     return (f'<div class="box"><span class="tag {state}">{label}</span> <b>{who(row)}</b> <span class="sub">{escape(row["created_at"])} (UTC)</span>'
-            f'<p class="reason">{escape(row["reason"])}</p>'
+            f'<p class="reason">{escape(re.sub(r"(?<=[.]) +", chr(10), row["reason"] or ""))}</p>'
             + (f'<p><b>공급사 문의 초안</b></p><p class="reason">{escape(row["supplier_message"])}</p>' if row.get("supplier_message") else "")
             + (f"<details><summary>조회한 자료 {len(calls)}건</summary>{looked}</details>" if calls else "") + "</div>")
 
@@ -545,7 +548,7 @@ def page_request(request_id, message=""):
                           for row in (options if isinstance(options, list) else []) if row["unit_price"] is not None)
         action = (f'<h2>구매 담당자 결정</h2><form class="box" method="post" action="/request-review"><input type="hidden" name="request_id" value="{request["id"]}">'
                   + (f'<label for="supplier">발주할 공급사</label><select id="supplier" name="supplier_id">{choices}</select>' if choices else "")
-                  + '<label for="note">사유 (필수)</label><textarea id="note" name="note" rows="2" required></textarea><p>'
+                  + '<label for="note">사유 (필수)</label><textarea id="note" name="note" rows="2" required placeholder="예: 납기를 맞추는 공급사로 정함. 단가 차이는 승인받음"></textarea><p>'
                   + ('<button class="go" name="action" value="order">이 공급사에 발주</button> ' if choices else "")
                   + '<button class="no" name="action" value="cancel">요청 취소</button></p></form>')
     body = (
@@ -596,7 +599,7 @@ def page_order(po_id, message=""):
         f"<h2>이 발주서의 송장</h2>{invoice_table([row for row in invoices() if row['id'] in mine], '아직 송장이 없습니다.')}"
         f'<h2>송장 등록</h2><form class="box" method="post" action="/register">{hidden}'
         '<p class="sub">수량을 비운 품목은 청구하지 않은 것으로 본다.</p>'
-        '<label for="no">공급사 송장 번호</label><input id="no" name="invoice_no" required>'
+        '<label for="no">공급사 송장 번호</label><input id="no" name="invoice_no" required placeholder="예: DS-2612-058">'
         f'<label for="day">송장일</label><input id="day" type="date" name="invoice_date" value="{date.today()}" required>'
         f'<table class="bill"><tr><th>품목</th><th>청구 수량</th><th>청구 단가(원)</th></tr>{bill}</table><p><button>송장 등록</button></p></form>'
     )
@@ -635,7 +638,8 @@ def page_invoice(invoice_id, message=""):
     action = ""
     if state in ("escalate", "ask_supplier"):
         action = (f'<h2>{"담당자 결정" if state == "escalate" else "공급사 답을 받은 뒤 닫기"}</h2><form class="box" method="post" action="/review"><input type="hidden" name="invoice_id" value="{escape(invoice_id)}">'
-                  '<label for="note">사유 (필수)</label><textarea id="note" name="note" rows="2" required></textarea><p>'
+                  '<label for="note">사유 (필수)</label><textarea id="note" name="note" rows="2" required placeholder="'
+                  + ("예: 발주서와 입고 기록을 직접 확인함. 차이는 공급사와 합의한 금액" if state == "escalate" else "예: 공급사가 입고된 수량으로 정정 송장을 보내기로 함") + '"></textarea><p>'
                   '<button class="go" name="action" value="approve">승인</button> <button class="no" name="action" value="reject">반려</button></p></form>')
     elif state in (None, "hold"):
         action = (f'<form method="post" action="/process"><input type="hidden" name="invoice_id" value="{escape(invoice_id)}">'
