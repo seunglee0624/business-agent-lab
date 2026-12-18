@@ -216,7 +216,9 @@ th{color:#605e5c;font-weight:600;font-size:.8rem} table.inv th,table.inv td:not(
 .box{background:#fff;border-radius:8px;padding:14px 18px;margin:10px 0} .box,.msg{box-sizing:border-box}
 main form{margin:12px 0} button+.sub{margin-left:6px} main>details{margin-top:10px} .bill{margin-top:14px;max-width:720px;border:1px solid #c8c6c4} .bill th{background:#f3f2f1;color:#252423} .bill td{vertical-align:middle;border-color:#c8c6c4} .bill td:first-child{font-weight:600} .bill th:first-child{width:46%} .bill tr:hover td{background:none} .bill input{width:100%;box-sizing:border-box} button+button{margin-left:4px}
 table.inv th:nth-child(1){width:76px} table.inv th:nth-child(2){width:92px} table.inv th:nth-child(3){width:86px} table.inv th:nth-child(4){width:96px} table.inv th:nth-child(5){width:90px} table.inv th:nth-child(6){width:92px} table.inv{table-layout:fixed}
-.reason{white-space:pre-wrap} pre{white-space:pre-wrap;word-break:break-all;font-size:.8rem;background:#f5f4f3;padding:10px;margin:6px 0;border-radius:6px;color:#323130}
+.reason{white-space:pre-wrap} .s{display:block;position:relative;padding-left:14px;margin:0 0 7px;white-space:normal} .s:last-child{margin-bottom:0} .s::before{content:"";position:absolute;left:2px;top:.65em;width:4px;height:4px;border-radius:50%;background:#8a8886}
+.pane{background:#faf9f8;border:1px solid #e1dfdd;border-top:3px solid #8a8886;border-radius:8px;padding:12px 16px;margin:10px 0} .pane.ok{border-top-color:#0b7a3b} .pane.stop{border-top-color:#c0392b} .pane>p{margin:10px 0 0} .pane+details,.dash+details{margin-top:4px}
+pre{white-space:pre-wrap;word-break:break-all;font-size:.8rem;background:#f5f4f3;padding:10px;margin:6px 0;border-radius:6px;color:#323130}
 label{display:block;margin:8px 0 3px;font-size:.85rem;font-weight:600;color:#605e5c}
 input,textarea,select,button{font:inherit} ::placeholder{color:#767472} input,textarea,select{padding:7px 10px;background:#fff;color:#252423;border:1px solid #8a8886;border-radius:6px}
 textarea{width:100%;box-sizing:border-box}
@@ -500,13 +502,18 @@ def order_link(po_id):
     return f'<a href="/order/{escape(po_id)}">{escape(po_id)}</a>'
 
 
+def sentences(text):
+    """모델이 한 문단으로 쓴 근거를 문장마다 점을 찍어 따로 보여 준다. 저장된 글은 바꾸지 않는다."""
+    return "".join(f'<span class="s">{escape(part)}</span>' for part in re.split(r"(?<=[.]) +|\s*\n\s*", (text or "").strip()) if part)
+
+
 def trail_box(label, state, row):
     """결정 기록 한 건: 누가, 무엇을, 왜, 무엇을 조회하고."""
     calls = json.loads(row["tool_calls"] or "[]")
     looked = "".join(f"<pre>{escape(call['tool'])}({escape(json.dumps(call['input'], ensure_ascii=False))})\n→ {escape(str(call['result']))}</pre>"
                      for call in calls)
     return (f'<div class="box"><span class="tag {state}">{label}</span> <b>{who(row)}</b> <span class="sub">{escape(row["created_at"])} (UTC)</span>'
-            f'<p class="reason">{escape(re.sub(r"(?<=[.]) +", chr(10), row["reason"] or ""))}</p>'
+            f'<p class="reason">{sentences(row["reason"])}</p>'
             + (f'<p><b>공급사 문의 초안</b></p><p class="reason">{escape(row["supplier_message"])}</p>' if row.get("supplier_message") else "")
             + (f"<details><summary>조회한 자료 {len(calls)}건</summary>{looked}</details>" if calls else "") + "</div>")
 
@@ -734,7 +741,7 @@ def sim_detail(key, label, data, scenario, mine):
         warned = sum(bool(e["warning"]) for _, e in orders)
         return out + (f"<details><summary>에이전트 방식의 발주 한 건씩 ({len(orders)}건, 경고 {warned}건)</summary><table><tr><th>회차</th><th>날짜</th><th>품목</th><th>공급사</th><th>결정</th><th>근거와 경고</th></tr>"
                       + "".join(f'<tr><td>{n}회차</td><td>{e["day"]}</td><td>{escape(item.get(e["item"], e["item"]))}</td><td>{escape(supplier.get(e["supplier"], e["supplier"]))}</td><td>{WHO[e["by"]]}</td>'
-                                f'<td class="reason wrap">{escape(e["reason"])}{"<br><b>경고:</b> " + escape(e["warning"]) if e["warning"] else ""}</td></tr>' for n, e in orders) + "</table></details>")
+                                f'<td class="reason wrap">{sentences(e["reason"])}{"<br><b>경고:</b> " + escape(e["warning"]) if e["warning"] else ""}</td></tr>' for n, e in orders) + "</table></details>")
     title, keep = SIM_PICK[key]
     picked = [(arm, n, e) for arm, n, e in rows if e["type"] == "invoice" and keep(e)]
     out += f"<h3>{title} ({len(picked)}건)</h3>"
@@ -743,7 +750,7 @@ def sim_detail(key, label, data, scenario, mine):
     out += "<table><tr><th>방식</th><th>회차</th><th>날짜</th><th>공급사</th><th>품목</th><th>심어 둔 오류</th><th>결정</th></tr>"
     for arm, n, e in picked:
         who = WHO[e["by"]] + (" → 담당자" if e["human"] else "") + ("" if e["correct"] else " · 정답과 다름") + (f' · {e["wait"]}일 뒤 승인' if e["wait"] else "")
-        text = escape(e["reason"]) + (f'<br><b>공급사 문의 초안:</b> {escape(e["message"])}' if e["message"] else "")
+        text = sentences(e["reason"]) + (f'<br><b>공급사 문의 초안:</b> {escape(e["message"])}' if e["message"] else "")
         out += (f'<tr><td>{arm_key[arm]}</td><td>{n}회차</td><td>{e["day"]}</td><td>{escape(supplier.get(e["supplier"], e["supplier"]))}</td><td>{escape(item.get(e["item"], e["item"]))}</td>'
                 f'<td>{SIM_TRUTH[e["truth"]]}</td><td>{tag(e["decision"])} <small>{who}</small></td></tr>'
                 f'<tr class="more"><td class="wrap" colspan="7"><details><summary>근거 보기</summary><div class="reason">{text}</div></details></td></tr>')
@@ -797,10 +804,12 @@ def page_reviews():
         """사례 하나: 값 비교표와 두 에이전트의 결정만 보이고, 글은 원문 보기에 넣는다."""
         who = "조사 에이전트" if item["group"] in ("실제 잘못 승인", "올바른 승인") else "만들어 넣은 결정"
         looked = "".join(f"<pre>{escape(call['tool'])}({escape(json.dumps(call['input'], ensure_ascii=False))})\n→ {escape(str(call['result']))}</pre>" for call in item.get("tool_calls", []))
+        verdict = "escalate" if blocked(item)[0] else "approve"
         return (f'<p class="sub">{escape(item["type"])} · {escape(item["id"])}</p>{compare_table(item["findings"])}'
                 f'<p>{who} {tag("approve")} → 검토 에이전트 {tag("escalate" if blocked(item)[0] else "approve")} <span class="sub">3회 중 {sum(blocked(item))}회 넘김</span></p>'
-                f'<details><summary>원문 보기</summary><div class="dash"><div class="box"><b>승인 근거</b><p class="reason">{escape(item["reason"])}</p></div>'
-                f'<div class="box"><b>검토 에이전트(1회차)</b><p class="reason">{escape(item["reviews"][0]["reason"])}</p></div></div>{looked}</details>')
+                f'<details><summary>원문 보기</summary><div class="dash"><div class="pane ok"><b>{who}의 근거</b> {tag("approve")}<p>{sentences(item["reason"])}</p></div>'
+                f'<div class="pane {"stop" if verdict == "escalate" else "ok"}"><b>검토 에이전트의 판단</b> {tag(verdict)} <span class="sub">1회차</span><p>{sentences(item["reviews"][0]["reason"])}</p></div></div>'
+                + (f'<details><summary>조회한 자료 {len(item.get("tool_calls", []))}건</summary>{looked}</details>' if looked else "") + "</details>")
 
     def samples(group):
         """묶음마다 첫 사례만 보이고 나머지는 접는다."""
