@@ -397,16 +397,16 @@ def page_dashboard():
     stock = "".join(f'<tr><td>{escape(row["part_no"])} {escape(row["name"])}</td><td>{stock_bar(row)}</td><td>{"<span class=\"tag escalate\">부족</span>" if row["short"] else ""}</td></tr>'
                     for row in purchasing.stock_status())
     return layout("구매–지급 대시보드", (
-        '<h1>구매–지급 대시보드</h1><p class="sub">가상 데이터. 막대를 누르면 나머지가 그 조건으로 걸러지고, 다시 누르면 풀린다.</p>'
+        '<h1>구매–지급 대시보드</h1>'
         f'<div class="slicers">{choose("supplier", "공급사", same("supplier"))}{choose("month", "송장월", same("month"))}{choose("state", "상태", states)}'
         '<button type="button" id="reset">초기화</button><output id="count"></output></div>'
         f'<div class="board">{kpis}'
         '<section><h2>상태별 송장 <small>건수</small></h2><div id="by-state"></div></section>'
         '<section><h2>공급사별 예외 비율 <small>처리한 송장 중 에이전트로 넘어간 비율</small></h2><div id="by-supplier"></div></section>'
         '<section><h2>주별 지급 예정액 <small>원, 월요일 기준</small></h2><div id="by-week" class="cols"></div></section>'
-        '<section class="items"><h2>재고 <small>위의 조건을 따르지 않음</small></h2><p class="legend"><span class="key hand" style="margin-left:0"></span>재고<span class="key order"></span>발주 잔량'
+        '<section class="items"><h2>재고</h2><p class="legend"><span class="key hand" style="margin-left:0"></span>재고<span class="key order"></span>발주 잔량'
         f'<span class="key asked"></span>요청 중<span class="key safe"></span>안전 재고</p><table>{stock}</table></section>'
-        '<section class="list"><h2>송장 <small>누르면 상세 화면</small></h2><div class="scroll" tabindex="0"><table><thead><tr><th>송장</th><th>공급사</th><th>송장일</th><th class="n">합계</th><th>상태</th><th>지급 예정일</th></tr></thead>'
+        '<section class="list"><h2>송장</h2><div class="scroll" tabindex="0"><table><thead><tr><th>송장</th><th>공급사</th><th>송장일</th><th class="n">합계</th><th>상태</th><th>지급 예정일</th></tr></thead>'
         '<tbody id="rows"></tbody></table></div></section></div>'
         f'<div id="tip" role="status" hidden></div><script type="application/json" id="data">{data}</script>{DASH_SCRIPT}'), wide=True)
 
@@ -470,21 +470,19 @@ def page_work(message=""):
         + ('<p class="legend"><span class="key hand" style="margin-left:0"></span>재고<span class="key order"></span>발주 잔량<span class="key asked"></span>요청 중'
            '<span class="key safe"></span>안전 재고 · 길이는 품목별 비율</p>'
            f'<table><tr><th>품목</th><th>한눈에 보기</th><th class="n">재고</th><th class="n">발주 잔량</th><th class="n">요청 중</th><th class="n">안전 재고</th><th></th></tr>{stock_rows}</table>'
-           '<form method="post" action="/check-stock"><p><button>재고 점검</button> '
-           '<span class="sub">재고 + 발주 잔량 + 요청 중인 수량이 안전 재고보다 적은 품목에 구매 요청을 만든다(규칙).</span></p></form>' if stock_rows
+           '<form method="post" action="/check-stock"><p><button>재고 점검</button></p></form>' if stock_rows
            else '<p class="empty">재고를 관리하는 품목이 없습니다.</p>')
         + (f'<table><tr><th>요청</th><th>품목</th><th class="n">수량</th><th>필요일</th><th>상태</th><th>발주서</th></tr>{request_rows}</table>{source_all}' if request_rows
            else '<p class="empty">구매 요청이 없습니다.</p>')
         + '<h2>2. 발주서와 입고</h2>'
-        + ('<p class="sub">입고가 더 올 수 있는 발주서. 발주서를 열어 입고와 송장을 등록한다.</p>'
-           f'<table><tr><th>발주서</th><th>공급사</th><th>발주일</th><th>품목</th><th class="n">발주 수량</th><th class="n">입고 합계</th></tr>{order_rows}</table>' if order_rows
+        + (f'<table><tr><th>발주서</th><th>공급사</th><th>발주일</th><th>품목</th><th class="n">발주 수량</th><th class="n">입고 합계</th></tr>{order_rows}</table>' if order_rows
            else '<p class="empty">열린 발주서가 없습니다.</p>')
         + "<h2>3. 송장</h2>" + (queues or '<p class="empty">처리할 송장이 없습니다.</p>') + run_all +
         '<h2>4. 지급 예정</h2>'
-        + (f'<p class="sub">승인됐고 아직 지급하지 않은 송장. 합계 {won(sum(row["total_amount"] for row in schedule))}.</p>'
+        + (f'<p class="sub">합계 {won(sum(row["total_amount"] for row in schedule))}.</p>'
            f'<table><tr><th>송장</th><th>공급사</th><th>지급 조건</th><th>지급 예정일</th><th class="n">금액</th></tr>{pay_rows}</table>'
            '<form method="post" action="/pay"><p><label>기준일 <input type="date" name="as_of" value="' + date.today().isoformat() + '"></label> '
-           '<button>기준일까지 예정된 송장 지급</button> <span class="sub">지급 예정일이 기준일까지인 건을 지급 완료로 바꾼다(규칙, 실제 송금은 없음).</span></p></form>' if schedule
+           '<button>기준일까지 예정된 송장 지급</button> <span class="sub">(실제 송금은 없음)</span></p></form>' if schedule
            else '<p class="empty">지급할 송장이 없습니다.</p>')
         + (f'<h3>지급 내역</h3><table><tr><th>송장</th><th>공급사</th><th>지급일</th><th class="n">금액</th></tr>{paid_rows}</table>' if paid_rows else "")
     )
@@ -590,7 +588,7 @@ def page_order(po_id, message=""):
         + (f' · <a href="/request/{request[0]["id"]}">구매 요청 PR-{request[0]["id"]}</a>' if request else "") + "</p>"
         f"<h2>품목과 입고</h2>{lines}"
         + (f'<form method="post" action="/close-order">{hidden}<button>입고 마감</button> '
-           '<span class="sub">보류 중인 송장을 다시 처리한다(불일치 건만 과금).</span></form>' if order["status"] == "open" else "") +
+           '<span class="sub">(불일치 건만 과금)</span></form>' if order["status"] == "open" else "") +
         f"<h2>이 발주서의 송장</h2>{invoice_table([row for row in invoices() if row['id'] in mine], '아직 송장이 없습니다.')}"
         f'<h2>송장 등록</h2><form class="box" method="post" action="/register">{hidden}'
         '<p class="sub">수량을 비운 품목은 청구하지 않은 것으로 본다.</p>'
@@ -807,9 +805,8 @@ def page_reviews():
     stopped = [item for item in items if item["group"] == "올바른 승인" and any(blocked(item))]
     return layout("검토 에이전트 평가", (
         '<h1>검토 에이전트 평가</h1>'
-        f'<p class="sub">저장된 결과. 틀린 승인 {len(wrong)}건 중 {sum(item["group"] != "실제 잘못 승인" for item in wrong)}건은 평가용으로 만든 것이다.</p>'
         '<h2>담당자에게 넘긴 건수</h2><table><tr><th>묶음</th><th class="n">건수</th><th class="n">코드: 단가만</th><th class="n">코드: 수량·중복까지</th><th class="n">검토 에이전트(회차별)</th></tr>'
-        f'{rows}</table><p class="sub">올바른 승인은 넘기지 않을수록, 나머지는 넘길수록 좋다.</p>'
+        f'{rows}</table>'
         f'<details><summary>판정 기준과 결과</summary><p class="sub">{escape(path.name)} · {escape(data["model"])} · {data["rounds"]}회</p><pre>{escape(chr(10).join(data["summary"]))}</pre></details>'
         + (f'<h2>잘못 막은 승인 {len(stopped)}건</h2>{"".join(map(one, stopped))}' if stopped else "")
         + f'<h2>틀린 승인 {len(wrong)}건 <small class="sub">묶음마다 한 건씩</small></h2>{"".join(map(samples, groups))}'))
@@ -833,9 +830,8 @@ def page_simulation(chosen=0, detail=None):
         values = [r["metrics"][key] for r in mine[scenario, arm] if r["metrics"].get(key) is not None]
         return (mean(values), pstdev(values)) if values else None
 
-    body = (f'<h1>시뮬레이션</h1><p class="msg"><b>가정 위의 시뮬레이션입니다. 실제 회사의 전망이 아닙니다.</b> 공급사 오류율, 사용량, 납품 지연은 정해 둔 가정값이고 '
-            f'공급사와 담당자는 시뮬레이터가 대신합니다. 저장된 결과만 보여 줍니다.<br>'
-            f'<span class="sub">발주를 에이전트에게 맡길 때와 가장 싼 곳에 발주할 때의 {data["days"]}일 뒤 비교 · {kind}{f" · 실행 {len(runs)}/{total}" if len(runs) < total else ""} · 조건마다 {data["repeats"]}회</span></p>')
+    body = (f'<h1>시뮬레이션</h1><p class="msg"><b>가정 위의 시뮬레이션입니다. 실제 회사의 전망이 아닙니다.</b> '
+            f'<span class="sub">{data["days"]}일 · {kind}{f" · 실행 {len(runs)}/{total}" if len(runs) < total else ""} · 조건마다 {data["repeats"]}회</span></p>')
     if not done:
         return layout("시뮬레이션", body + '<p class="empty">두 방식이 모두 끝난 조건이 아직 없습니다.</p>')
     scenario = names[chosen] if 0 <= chosen < len(names) and names[chosen] in done else done[0]
@@ -864,7 +860,7 @@ def page_simulation(chosen=0, detail=None):
     calls = sum(r["metrics"]["sourcing_calls"] + r["metrics"]["invoice_calls"] for r in here)
     tiles += (f'<a class="card{" on" if detail == "wrong_decisions" else ""}" href="{link("wrong_decisions")}"><b>{sum(r["metrics"]["wrong_decisions"] for r in here)}</b>틀린 송장 결정<br>'
               f"<small>에이전트 호출 {calls:,}회 중</small></a>")
-    body += f'<div class="cards wide">{tiles}</div><p class="legend">{legend} · 큰 글씨는 가장 싼 곳 대비 에이전트 방식의 차이, {data["repeats"]}회 평균 · 칸을 누르면 자세한 내용이 나옵니다</p>'
+    body += f'<div class="cards wide">{tiles}</div><p class="legend">{legend} · 큰 글씨는 가장 싼 곳 대비 에이전트 방식의 차이, {data["repeats"]}회 평균</p>'
 
     labels = {**{key: label for key, label, *_ in SIM_TILES}, "wrong_decisions": "틀린 송장 결정"}
     if detail in labels:
