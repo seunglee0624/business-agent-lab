@@ -491,7 +491,7 @@ def page_work(message=""):
         + (f'<p class="sub">합계 {won(sum(row["total_amount"] for row in schedule))}</p>'
            f'<table><tr><th>송장</th><th>공급사</th><th>지급 조건</th><th>지급 예정일</th><th class="n">금액</th></tr>{pay_rows}</table>'
            '<form method="post" action="/pay"><p><label style="display:inline-block;margin:0 8px 0 0">기준일 <input type="date" name="as_of" value="' + date.today().isoformat() + '"></label> '
-           '<button>기준일까지 예정된 송장 지급</button> <span class="sub">(실제 송금은 없음)</span></p></form>' if schedule
+           '<button>기준일까지 예정된 송장 지급</button></p></form>' if schedule
            else '<p class="empty">지급할 송장이 없습니다.</p>')
         + (f'<h3>지급 내역</h3><table><tr><th>송장</th><th>공급사</th><th>지급일</th><th class="n">금액</th></tr>{paid_rows}</table>' if paid_rows else "")
     )
