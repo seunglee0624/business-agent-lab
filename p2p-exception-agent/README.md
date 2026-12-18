@@ -26,7 +26,7 @@ Python 3.12 이상. 이 폴더에서 실행한다.
 ```bash
 python -m venv .venv
 .venv/bin/pip install -r requirements.txt
-cp env.example .env          # ANTHROPIC_API_KEY를 넣는다. 모델 없이 볼 때는 없어도 된다.
+cp env.example .env          # ANTHROPIC_API_KEY를 넣는다. 모델 없이 볼 때는 없어도 된다. OPENROUTER_API_KEY는 근거 채점(judge.py)에만 쓴다.
 .venv/bin/python seed.py     # p2p.db를 시연용 데이터로 만든다
 .venv/bin/python app.py      # http://127.0.0.1:8000
 ```
@@ -106,8 +106,8 @@ cp env.example .env          # ANTHROPIC_API_KEY를 넣는다. 모델 없이 볼
 ## 사용한 AI와 검증
 
 - **Claude Code**: 코드, 평가 사례 생성기, 기록 문서의 초안을 썼다. 회사 기준, 정답, 수용 기준 목표치, 범위 변경은 내가 선택지를 받아 정했다.
-- **claude-haiku-5-5**: 세 에이전트의 모델.
-- **OpenRouter를 통한 다른 회사 모델**: 근거 채점자.
+- **claude-haiku-5-5** (Anthropic API): 세 에이전트의 모델. 에이전트끼리는 지시문과 도구만 다르다.
+- **openai/gpt-6-luna** (OpenRouter): 근거 채점자. 같은 모델이 자기 답을 채점하지 않도록 다른 회사 모델로 두었다. 화면에서는 불리지 않는다.
 
 검증한 방법:
 
