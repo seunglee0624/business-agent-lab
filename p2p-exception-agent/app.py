@@ -213,7 +213,9 @@ th{color:#605e5c;font-weight:600;font-size:.8rem} table.inv th,table.inv td:not(
 .stock u{position:absolute;top:-4px;bottom:-4px;width:2px;background:#252423;text-decoration:none}
 .stock u::after{content:"안전 재고";position:absolute;top:100%;left:50%;transform:translateX(-50%);font-size:.68rem;color:#605e5c;white-space:nowrap}
 .legend{font-size:.82rem;color:#605e5c;margin:0 0 8px} .key{display:inline-block;width:10px;height:10px;border-radius:2px;margin:0 5px 0 14px} .key.safe{background:#252423;width:2px;height:12px;vertical-align:-2px}
-.box{background:#fff;border-radius:8px;padding:14px 18px;margin:10px 0}
+.box{background:#fff;border-radius:8px;padding:14px 18px;margin:10px 0} .box,.msg{box-sizing:border-box}
+main form{margin:12px 0} button+.sub{margin-left:6px} main>details{margin-top:10px} .bill{margin-top:14px} .bill td{vertical-align:bottom;padding-bottom:16px} .bill td:first-child{padding:0 12px 24px 0} button+button{margin-left:4px}
+table.inv th:nth-child(1){width:76px} table.inv th:nth-child(2){width:92px} table.inv th:nth-child(3){width:86px} table.inv th:nth-child(4){width:96px} table.inv th:nth-child(5){width:90px} table.inv th:nth-child(6){width:92px} table.inv{table-layout:fixed}
 .reason{white-space:pre-wrap} pre{white-space:pre-wrap;word-break:break-all;font-size:.8rem;background:#f5f4f3;padding:10px;margin:6px 0;border-radius:6px;color:#323130}
 label{display:block;margin:8px 0 3px;font-size:.85rem;font-weight:600;color:#605e5c}
 input,textarea,select,button{font:inherit} input,textarea,select{padding:7px 10px;background:#fff;color:#252423;border:1px solid #8a8886;border-radius:6px}
@@ -241,7 +243,7 @@ a.card{text-decoration:none;display:block} a.card:hover{background:#f5f4f3;color
 #detail{margin:12px 0;scroll-margin-top:12px} #detail h2{margin:0 0 4px} #detail h2 small{font-size:.8rem;font-weight:400;color:#605e5c;margin-left:8px}
 #detail table{background:#faf9f8;font-size:.82rem} #detail details>summary{margin:0;font-size:.85rem;font-weight:600} #detail>details>summary{margin-top:14px}
 #detail td:not(.wrap),#detail th{white-space:nowrap} td.wrap{white-space:normal} #detail tr:has(+tr.more) td{border-bottom:0;padding-bottom:2px} tr.more td{padding-top:0} td small{color:#605e5c}
-@media(max-width:820px){.dash{grid-template-columns:1fr}nav{position:static;width:auto;padding:12px}nav a{display:inline-block}main{margin-left:0;padding:20px 16px 60px}}
+@media(max-width:820px){.dash{grid-template-columns:1fr}nav{position:static;width:auto;padding:12px}nav a{display:inline-block}main{margin-left:0;padding:20px 16px 60px}main>table,.bill{display:block;overflow-x:auto}.bill input{width:100%;min-width:70px;box-sizing:border-box}table.inv th:last-child{min-width:240px}}
 .compare{max-width:720px;border:1px solid #e1dfdd} .rest{padding-left:18px} .box>h3{margin-top:0;color:#252423}
 main.wide{padding-top:16px;padding-bottom:16px} .wide h1{font-size:1.5rem} .wide>*{max-width:none} .wide>.sub{margin:0 0 10px} .board{display:grid;grid-template-columns:repeat(15,minmax(0,1fr));gap:12px}
 .board>section{background:#fff;border:1px solid #e1dfdd;border-radius:6px;padding:12px 14px;grid-column:span 5;min-width:0} .board>.kpi{grid-column:span 3} .board>.list{grid-column:span 9} .board>.items{grid-column:span 6}
@@ -479,9 +481,9 @@ def page_work(message=""):
            else '<p class="empty">열린 발주서가 없습니다.</p>')
         + "<h2>3. 송장</h2>" + (queues or '<p class="empty">처리할 송장이 없습니다.</p>') + run_all +
         '<h2>4. 지급 예정</h2>'
-        + (f'<p class="sub">합계 {won(sum(row["total_amount"] for row in schedule))}.</p>'
+        + (f'<p class="sub">합계 {won(sum(row["total_amount"] for row in schedule))}</p>'
            f'<table><tr><th>송장</th><th>공급사</th><th>지급 조건</th><th>지급 예정일</th><th class="n">금액</th></tr>{pay_rows}</table>'
-           '<form method="post" action="/pay"><p><label>기준일 <input type="date" name="as_of" value="' + date.today().isoformat() + '"></label> '
+           '<form method="post" action="/pay"><p><label style="display:inline-block;margin:0 8px 0 0">기준일 <input type="date" name="as_of" value="' + date.today().isoformat() + '"></label> '
            '<button>기준일까지 예정된 송장 지급</button> <span class="sub">(실제 송금은 없음)</span></p></form>' if schedule
            else '<p class="empty">지급할 송장이 없습니다.</p>')
         + (f'<h3>지급 내역</h3><table><tr><th>송장</th><th>공급사</th><th>지급일</th><th class="n">금액</th></tr>{paid_rows}</table>' if paid_rows else "")
@@ -594,7 +596,7 @@ def page_order(po_id, message=""):
         '<p class="sub">수량을 비운 품목은 청구하지 않은 것으로 본다.</p>'
         '<label for="no">공급사 송장 번호</label><input id="no" name="invoice_no" required>'
         f'<label for="day">송장일</label><input id="day" type="date" name="invoice_date" value="{date.today()}" required>'
-        f"<table>{bill}</table><p><button>송장 등록</button></p></form>"
+        f'<table class="bill">{bill}</table><p><button>송장 등록</button></p></form>'
     )
     return layout(f"발주서 {po_id}", body, message)
 
