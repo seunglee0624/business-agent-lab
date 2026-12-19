@@ -484,8 +484,7 @@ def page_work(message=""):
         "<h1>업무 처리</h1>"
         f'<div class="cards">{cards}</div>'
         '<h2>1. 재고와 구매 요청</h2>'
-        + ('<p class="legend"><span class="key hand" style="margin-left:0"></span>재고<span class="key order"></span>발주 잔량<span class="key asked"></span>요청 중'
-           '<span class="key safe"></span>안전 재고 · 길이는 품목별 비율</p>'
+        + ('<p class="legend"><span class="key hand" style="margin-left:0"></span>재고<span class="key order"></span>발주 잔량<span class="key asked"></span>요청 중</p>'
            f'<table><tr><th>품목</th><th>한눈에 보기</th><th class="n">재고</th><th class="n">발주 잔량</th><th class="n">요청 중</th><th class="n">안전 재고</th><th></th></tr>{stock_rows}</table>'
            '<form method="post" action="/check-stock"><p><button>재고 점검</button></p></form>' if stock_rows
            else '<p class="empty">재고를 관리하는 품목이 없습니다.</p>')
@@ -498,7 +497,7 @@ def page_work(message=""):
         '<h2>4. 지급 예정</h2>'
         + (f'<p class="sub">합계 {won(sum(row["total_amount"] for row in schedule))}</p>'
            f'<table><tr><th>송장</th><th>공급사</th><th>지급 조건</th><th>지급 예정일</th><th class="n">금액</th></tr>{pay_rows}</table>'
-           '<form method="post" action="/pay"><p><label style="display:inline-block;margin:0 8px 0 0">기준일 <input type="date" name="as_of" value="' + date.today().isoformat() + '"></label> '
+           '<form method="post" action="/pay"><p><input type="date" name="as_of" aria-label="기준일" value="' + date.today().isoformat() + '"> '
            '<button>기준일까지 예정된 송장 지급</button></p></form>' if schedule
            else '<p class="empty">지급할 송장이 없습니다.</p>')
         + (f'<h3>지급 내역</h3><table><tr><th>송장</th><th>공급사</th><th>지급일</th><th class="n">금액</th></tr>{paid_rows}</table>' if paid_rows else "")
@@ -554,7 +553,7 @@ def page_request(request_id, message=""):
             f'<td>{"후보" if row["eligible"] else "후보 아님"}</td></tr>'
             for row in options
         )
-        table = ('<p class="sub">오늘 발주한다고 보고 계산한 값.</p>'
+        table = (
                  '<table><tr><th>공급사</th><th class="n">계약 단가</th><th class="n">발주 금액</th><th>가장 빠른 입고일</th><th>최소 발주 수량</th>'
                  f'<th class="n">송장 이력 (공급사 문의)</th><th></th></tr>{option_rows}</table>')
     else:
@@ -850,7 +849,8 @@ def page_simulation(chosen=0, detail=None):
         return layout("시뮬레이션", '<h1>시뮬레이션</h1><p class="empty">저장된 결과가 없습니다. <code>.venv/bin/python simulate.py --dry</code>로 만들 수 있습니다.</p>')
     data = json.loads(path.read_text(encoding="utf-8"))
     runs, total = data["runs"], len(data["scenarios"]) * len(SIM_ARMS) * data["repeats"]
-    kind = "모델 없이 돌린 값" if data["dry"] else f"실제 에이전트({escape(data['model'])})"
+    # 평소(실제 에이전트, 다 끝난 결과)에는 아무것도 적지 않고, 모델 없이 돌렸거나 덜 끝난 결과일 때만 알린다
+    caveat = " · ".join(filter(None, ["모델 없이 돌린 값" if data["dry"] else "", f"실행 {len(runs)}/{total}" if len(runs) < total else ""]))
     name = {supplier[0]: supplier[1] for supplier in sim_data.SUPPLIERS}
     legend = "".join(f'<span class="key a{i}"></span>{arm}' for i, arm in enumerate(SIM_ARMS))
     mine = {(scenario, arm): sorted((r for r in runs if (r["scenario"], r["arm"]) == (scenario, arm)), key=lambda r: r["repeat"])
@@ -863,7 +863,7 @@ def page_simulation(chosen=0, detail=None):
         return (mean(values), pstdev(values)) if values else None
 
     body = (f'<h1>시뮬레이션</h1>'
-            f'<p class="sub">{data["days"]}일 · {kind}{f" · 실행 {len(runs)}/{total}" if len(runs) < total else ""} · 조건마다 {data["repeats"]}회</p>')
+            + (f'<p class="sub">{caveat}</p>' if caveat else ""))
     if not done:
         return layout("시뮬레이션", body + '<p class="empty">두 방식이 모두 끝난 조건이 아직 없습니다.</p>')
     scenario = names[chosen] if 0 <= chosen < len(names) and names[chosen] in done else done[0]
@@ -917,14 +917,14 @@ def page_simulation(chosen=0, detail=None):
     for supplier, rate in sorted(rates.items(), key=lambda pair: -pair[1]):
         table += (f'<tr><td>{escape(name.get(supplier, supplier))}</td><td class="cmpcell">{sim_bar(rate, max(rates.values()), "#8a8a8a", f"{rate:.0%}")}</td>'
                   + "".join(f'<td class="cmpcell">{sim_bar(picked[arm].get(supplier, 0), most, color, f"{picked[arm].get(supplier, 0)}건")}</td>' for arm, color in zip(SIM_ARMS, SIM_COLORS)) + "</tr>")
-    left = (f'<figure><figcaption>예외 송장, 조건 셋 비교 <small>평균 ± 표준편차</small></figcaption><div class="cmp">{rows}</div></figure>'
-            f'<figure><figcaption>어느 공급사에 발주했나 <small>{escape(scenario)} · {len(mine[scenario, SIM_ARMS[0]])}회 합계</small></figcaption>{table}</table></figure>')
+    left = (f'<figure><figcaption>예외 송장, 조건 셋 비교</figcaption><div class="cmp">{rows}</div></figure>'
+            f'<figure><figcaption>어느 공급사에 발주했나</figcaption>{table}</table></figure>')
     # 평균을 내면 톱니 모양과 재고 바닥이 뭉개지므로, 두 방식에 같은 회차 하나를 그린다.
     both = sorted({r["repeat"] for r in mine[scenario, SIM_ARMS[0]]} & {r["repeat"] for r in mine[scenario, SIM_ARMS[1]]})
     right = ""
     if both:
         pair = [next(r for r in mine[scenario, arm] if r["repeat"] == both[0])["stock"] for arm in SIM_ARMS]
-        right = (f'<figure><figcaption>일별 재고 <small>{escape(scenario)} · {both[0]}회차 한 번의 실행 · 점선은 안전 재고</small></figcaption><div class="charts">'
+        right = (f'<figure><figcaption>일별 재고</figcaption><div class="charts">'
                  + "".join(stock_chart(item[2], item[3], data["plan"][item[0]][2], [line[item[0]] for line in pair]) for item in sim_data.ITEMS if item[0] in pair[0])
                  + "</div></figure>")
     body += f'<div class="dash"><div>{left}</div><div>{right}</div></div>'
