@@ -30,6 +30,9 @@ cp env.example .env          # ANTHROPIC_API_KEY를 넣는다. 모델 없이 볼
 .venv/bin/python app.py      # http://127.0.0.1:8000
 ```
 
+- `python` 명령이 없으면 첫 줄을 `python3 -m venv .venv`로 한다.
+- 윈도우(명령 프롬프트)에서는 `.venv/bin/`을 `.venv\Scripts\`로, `cp`를 `copy`로 바꾼다. 예: `.venv\Scripts\python app.py`
+
 모델을 부르지 않는 것(무료):
 
 - `test_*.py` 10개: 규칙, 도구, 에이전트 반복문(가짜 모델), 화면, 한 바퀴 흐름 점검
