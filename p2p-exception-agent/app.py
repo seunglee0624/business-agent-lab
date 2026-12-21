@@ -901,7 +901,7 @@ def page_simulation(chosen=0, detail=None):
     calls = sum(r["metrics"]["sourcing_calls"] + r["metrics"]["invoice_calls"] for r in here)
     tiles += (f'<a class="card{" on" if detail == "wrong_decisions" else ""}" href="{link("wrong_decisions")}"><b>{sum(r["metrics"]["wrong_decisions"] for r in here)}</b>틀린 송장 결정<br>'
               f"<small>에이전트 호출 {calls:,}회 중</small></a>")
-    body += f'<div class="cards wide">{tiles}</div><p class="legend">{legend} · 큰 글씨는 가장 싼 곳 대비 에이전트 방식의 차이, {data["repeats"]}회 평균</p>'
+    body += f'<div class="cards wide">{tiles}</div><p class="legend">{legend}</p>'
 
     labels = {**{key: label for key, label, *_ in SIM_TILES}, "wrong_decisions": "틀린 송장 결정"}
     if detail in labels:
