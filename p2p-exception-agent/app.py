@@ -190,7 +190,7 @@ STYLE = """
 html{color-scheme:light}
 body{font-family:"IBM Plex Sans KR",system-ui,"Malgun Gothic",sans-serif;margin:0;background:#f3f2f1;color:#252423;line-height:1.5}
 nav{position:fixed;top:0;left:0;bottom:0;width:220px;background:#fff;border-right:1px solid #e1dfdd;padding:22px 12px;box-sizing:border-box;overflow:auto}
-nav .brand{font-size:1.15rem;font-weight:800;padding:0 12px 16px;letter-spacing:-.02em} nav .brand span{color:#0b7a3b}
+nav .brand{font-size:1.15rem;font-weight:800;padding:0 12px 16px;letter-spacing:-.02em} nav .brand span{color:#0b7a3b} nav .brand small{display:block;font-size:.82rem;font-weight:600;color:#605e5c;letter-spacing:0}
 nav a{display:block;padding:9px 12px;border-radius:6px;color:#605e5c;text-decoration:none;font-weight:600;font-size:.92rem}
 nav a:hover,nav a:focus-visible{color:#252423;background:#edebe9}
 main{margin-left:220px;padding:28px 32px 70px;min-height:100vh;box-sizing:border-box}
@@ -304,7 +304,7 @@ def layout(title, body, message="", wide=False):
     menu = "".join(f'<a href="{href}">{label}</a>' for href, label in MENU)
     return (f'<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
             f'<title>{escape(title)}</title><link rel="stylesheet" href="{FONT_SHEET}"><style>{STYLE}</style></head><body>'
-            f'<nav aria-label="메뉴"><div class="brand">구매<span>–</span>지급</div>{menu}</nav>'
+            f'<nav aria-label="메뉴"><div class="brand">구매<span>–</span>지급<small>에이전트 시스템</small></div>{menu}</nav>'
             f"<main{' class=\"wide\"' if wide else ''}>{note}{body}</main>{WAIT_SCRIPT}</body></html>")
 
 
