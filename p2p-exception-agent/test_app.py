@@ -121,6 +121,7 @@ with tempfile.TemporaryDirectory() as folder:
     assert "송장 등록" in app.page_order(po) and po in app.page_work()                # 열린 발주서 목록에 나온다
     assert raises(app.register, po, "A-1", "2026-12-20", {}) and raises(app.register, po, "A-1", "2026-12-20", {f"qty_{line}": "-3", f"price_{line}": "120"})
     assert raises(app.register, po, "A-1", "12/20", {f"qty_{line}": "10", f"price_{line}": "120"})
+    assert raises(app.register, po, "A-1", "2026-12-20", {f"qty_{line}": "10", f"price_{line}": "0"})    # 단가 0원은 받지 않는다
     new = app.register(po, "A-1", "2026-12-20", {f"qty_{line}": "5000", f"price_{line}": "120"})
     assert new in app.page_order(po) and app.state_of(new) is None and po in app.page_invoice(new)
 
@@ -162,6 +163,7 @@ with tempfile.TemporaryDirectory() as folder:
     status, url, page = call("/receipt", po_id=po, po_line_id=line, received_date="2026-12-21", qty=10)
     assert "입고를 등록했습니다" in page and f"/order/{po}?m=" in url
     assert call(url.split(str(server.server_port))[1])[0] == 200 and count() == before + 1  # 새로 고침은 다시 등록하지 않는다
+    assert "없는 발주서입니다: PO-none" in call("/close-order", po_id="PO-none")[2] and "없는 송장입니다" in call("/invoice/INV-none")[2]   # 도구의 영어 오류는 화면에서 우리말로
     assert call("/nowhere", x=1)[0] == 404 and "처리하지 못했습니다" in call("/receipt", po_id=po, qty="x")[2]
     page = call("/pay", as_of="2027-12-31")[2]            # 지급 실행: 승인된 건이 지급 완료가 되고, 두 번 지급되지 않는다
     assert "지급 처리했습니다" in page and "지급 내역" in page and app.state_of(normal) == "paid"

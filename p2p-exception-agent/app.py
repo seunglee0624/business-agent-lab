@@ -150,10 +150,19 @@ def register(po_id, invoice_no, invoice_date, form):
         qty, price = form.get(f"qty_{row['id']}", "").strip(), form.get(f"price_{row['id']}", "").strip()
         if not qty:
             continue
-        if not (qty.isdigit() and price.isdigit() and int(qty) > 0):
+        if not (qty.isdigit() and price.isdigit() and int(qty) > 0 and int(price) > 0):
             raise ValueError("청구 수량과 단가는 0보다 큰 숫자로 적어야 합니다")
         lines.append((row["id"], int(qty), int(price)))
     return purchasing.register_invoice(po_id, invoice_no, invoice_date, lines)
+
+
+NOT_FOUND = {"invoice": "송장", "purchase order": "발주서", "purchase request": "구매 요청", "supplier": "공급사"}
+
+
+def said(error):
+    """조회 도구의 오류 글은 에이전트가 읽는 영어 그대로 둔다(평가 때와 같게). 화면에 보일 때만 우리말로 바꾼다."""
+    found = re.fullmatch(r"no (invoice|purchase order|purchase request|supplier) ?(.*)", str(error))
+    return f"없는 {NOT_FOUND[found[1]]}입니다: {found[2] or '(번호 없음)'}" if found else str(error)
 
 
 def each_one(todo, work):
@@ -239,7 +248,7 @@ button.no{background:#c0392b;color:#fff;border-color:#c0392b} button.no:hover{ba
 figcaption{font-size:.9rem;font-weight:700;margin-bottom:6px} figcaption small{font-weight:400;color:#605e5c;margin-left:6px}
 .cmp{display:grid;grid-template-columns:6em 1fr;gap:3px 10px;align-items:center;font-size:.85rem;color:#605e5c} .cmp span{white-space:nowrap} .cmp small{color:#605e5c}
 .cmp i,td.cmpcell i{display:inline-block;height:12px;border-radius:0 4px 4px 0;margin-right:8px;vertical-align:-1px}
-.cmp .grp{grid-column:1/-1;font-weight:600;margin-top:6px} .cmp .grp.on{color:#252423} .cmp .grp.on::after{content:" ← 지금 보는 조건";color:#0b7a3b;font-weight:400}
+.cmp .grp{grid-column:1/-1;font-weight:600;margin-top:6px} .cmp .grp.on{color:#0b7a3b;font-size:1.12rem;font-weight:800}
 .dash table{font-size:.82rem} .dash th,.dash td{padding:4px 8px;white-space:nowrap} td.cmpcell{width:26%}
 .charts{display:grid;grid-template-columns:1fr 1fr;gap:4px 12px} .charts figure{margin:0;padding:0} .charts figcaption{font-size:.8rem;font-weight:600;margin:0}
 .charts svg{width:100%;height:auto;display:block} .charts text{fill:#605e5c;font-size:10px} .charts rect{fill:transparent} .charts rect:hover{fill:#00000010}
@@ -971,7 +980,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.send(layout("없는 주소", '<p>없는 주소입니다. <a href="/">대시보드로</a></p>'), 404)
         except ValueError as error:
             # 돌아갈 화면의 번호가 틀렸으면 첫 화면에 안내문만 보여 준다
-            self.send(page_work(message) if message else layout("오류", f'<p>{escape(str(error))} <a href="/">대시보드로</a></p>'), 200 if message else 404)
+            self.send(page_work(message) if message else layout("오류", f'<p>{escape(said(error))} <a href="/">대시보드로</a></p>'), 200 if message else 404)
         except ConnectionError:  # 응답을 기다리지 않고 화면을 닫았다
             pass
         except Exception as error:  # noqa: BLE001  응답 없이 연결이 끊기지 않게, 무슨 오류인지 화면에 보여 준다
@@ -993,7 +1002,7 @@ class Handler(BaseHTTPRequestHandler):
             if isinstance(message, tuple):  # 새로 만든 송장처럼 다른 화면으로 갈 때
                 message, back = message
         except ValueError as error:
-            message = f"처리하지 못했습니다: {error}"
+            message = f"처리하지 못했습니다: {said(error)}"
         except Exception as error:  # noqa: BLE001  모델 호출 오류(키, 한도, 연결)를 화면에 보여 준다
             message = f"에이전트 호출에 실패했습니다: {type(error).__name__}: {error}"
         # 화면을 바로 그리지 않고 그 화면으로 보낸다: 새로 고침을 눌러도 입고 등록 같은 양식이 다시 보내지지 않는다
